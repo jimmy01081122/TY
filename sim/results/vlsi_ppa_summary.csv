@@ -1,0 +1,4 @@
+design,total_cells,stdcell_area,die_area,util_pct,slack_max,slack_min,fmax_ghz,pwr_tot_mw,wirelength_um
+baseline_vc_switch_top,19791,3027.0,6197.783,54.0,22.67,36.4,1.023,18.3,103877.0
+collswitch_rv_top,58871,9095.0,19164.803,50.0,-777.6,36.71,0.563,46.2,353478.0
+perport_fp32_switch_top,53937,6664.0,13437.678,53.0,-1738.39,36.69,0.365,35.8,237891.0

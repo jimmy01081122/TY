@@ -1,0 +1,259 @@
+16. Printing statistics.
+
+=== collswitch_rv_top ===
+
+        +----------Local Count, excluding submodules.
+        | 
+       43 wires
+     1746 wire bits
+       43 public wires
+     1746 public wire bits
+       14 ports
+      745 port bits
+        5 cells
+        5   $_OR_
+        9 submodules
+        1   $paramod$75a9a8ec1b64f69d55d29947e59a1e725fca5e79\st_oat
+        1   $paramod$7c0347d0f568afa5cca22efa7bd0f955fec576f2\switch_crossbar
+        1   $paramod$aadb31ecf93a8079b6037bc7fd32a777f7ced7aa\rv32i_fmc
+        5   $paramod$cfe70035a49c6084d5903ee88d941c396fd143dc\input_port_vc
+        1   $paramod\cgt_regs\NUM_GROUPS=s32'00000000000000000000000000001000
+
+=== $paramod$aadb31ecf93a8079b6037bc7fd32a777f7ced7aa\rv32i_fmc ===
+
+        +----------Local Count, excluding submodules.
+        | 
+    11589 wires
+    26149 wire bits
+      165 public wires
+     4704 public wire bits
+       13 ports
+      149 port bits
+    25082 cells
+     8519   $_AND_
+     4083   $_DFFE_PN0P_
+      195   $_DFFE_PN1P_
+        2   $_DFF_PN0_
+     3893   $_MUX_
+      494   $_NOT_
+     7439   $_OR_
+      457   $_XOR_
+
+=== $paramod\cgt_regs\NUM_GROUPS=s32'00000000000000000000000000001000 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      642 wires
+     1235 wire bits
+       27 public wires
+      374 public wire bits
+       18 ports
+      257 port bits
+     1042 cells
+      398   $_AND_
+       90   $_DFFE_PN0P_
+       51   $_DFFE_PN1P_
+       90   $_MUX_
+       36   $_NOT_
+      377   $_OR_
+
+=== $paramod$75a9a8ec1b64f69d55d29947e59a1e725fca5e79\st_oat ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     6271 wires
+    15750 wire bits
+      181 public wires
+     2563 public wire bits
+       16 ports
+      510 port bits
+    13979 cells
+     3626   $_AND_
+     1143   $_DFFE_PN0P_
+       24   $_DFFE_PN1P_
+       16   $_DFF_PN0_
+     5909   $_MUX_
+      148   $_NOT_
+     2935   $_OR_
+      178   $_XOR_
+        6 submodules
+        1   $paramod$988ddf58016b38908d58d1074da1cedf68ac1e42\vc_fifo
+        2   bf16_to_dawfa
+        2   dawfa_to_bf16
+        1   mpre_alu
+
+=== $paramod$7c0347d0f568afa5cca22efa7bd0f955fec576f2\switch_crossbar ===
+
+        +----------Local Count, excluding submodules.
+        | 
+    10007 wires
+    32846 wire bits
+       65 public wires
+     1975 public wire bits
+       16 ports
+     1100 port bits
+    15667 cells
+     4845   $_AND_
+      371   $_DFFE_PN0P_
+       10   $_DFFE_PN1P_
+       37   $_DFF_PN0_
+     4118   $_MUX_
+      803   $_NOT_
+     4724   $_OR_
+      759   $_XOR_
+
+=== mpre_alu ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      481 wires
+     1356 wire bits
+       30 public wires
+      586 public wire bits
+       14 ports
+      262 port bits
+      903 cells
+      408   $_AND_
+      146   $_MUX_
+       38   $_NOT_
+      182   $_OR_
+      129   $_XOR_
+        4 submodules
+        2   bf16_to_dawfa
+        2   dawfa_add_lane
+
+=== dawfa_to_bf16 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      202 wires
+     1383 wire bits
+       18 public wires
+      245 public wire bits
+        4 ports
+       73 port bits
+     1050 cells
+      161   $_AND_
+      610   $_MUX_
+       77   $_NOT_
+      114   $_OR_
+       88   $_XOR_
+
+=== dawfa_add_lane ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      265 wires
+     1775 wire bits
+       17 public wires
+      426 public wire bits
+        9 ports
+      171 port bits
+     1441 cells
+      223   $_AND_
+      907   $_MUX_
+       28   $_NOT_
+      158   $_OR_
+      125   $_XOR_
+
+=== bf16_to_dawfa ===
+
+        +----------Local Count, excluding submodules.
+        | 
+       17 wires
+      338 wire bits
+        8 public wires
+      137 public wire bits
+        4 ports
+       73 port bits
+       53 cells
+        8   $_AND_
+       24   $_MUX_
+        8   $_NOT_
+        7   $_OR_
+        6   $_XOR_
+
+=== $paramod$cfe70035a49c6084d5903ee88d941c396fd143dc\input_port_vc ===
+
+        +----------Local Count, excluding submodules.
+        | 
+       26 wires
+      221 wire bits
+       20 public wires
+      214 public wire bits
+       13 ports
+      203 port bits
+       13 cells
+        6   $_AND_
+        2   $_DFF_PN0_
+        5   $_NOT_
+        2 submodules
+        2   $paramod$988ddf58016b38908d58d1074da1cedf68ac1e42\vc_fifo
+
+=== $paramod$988ddf58016b38908d58d1074da1cedf68ac1e42\vc_fifo ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      458 wires
+      956 wire bits
+       19 public wires
+      434 public wire bits
+        9 ports
+      137 port bits
+      840 cells
+      270   $_AND_
+      263   $_DFFE_PN0P_
+       67   $_MUX_
+       21   $_NOT_
+      213   $_OR_
+        6   $_XOR_
+
+=== design hierarchy ===
+
+        +----------Count including submodules.
+        | 
+    71177 collswitch_rv_top
+    13979 $paramod$75a9a8ec1b64f69d55d29947e59a1e725fca5e79\st_oat
+      840   $paramod$988ddf58016b38908d58d1074da1cedf68ac1e42\vc_fifo
+       53   bf16_to_dawfa
+     1050   dawfa_to_bf16
+      903   mpre_alu
+       53     bf16_to_dawfa
+     1441     dawfa_add_lane
+    15667 $paramod$7c0347d0f568afa5cca22efa7bd0f955fec576f2\switch_crossbar
+    25082 $paramod$aadb31ecf93a8079b6037bc7fd32a777f7ced7aa\rv32i_fmc
+       13 $paramod$cfe70035a49c6084d5903ee88d941c396fd143dc\input_port_vc
+      840   $paramod$988ddf58016b38908d58d1074da1cedf68ac1e42\vc_fifo
+     1042 $paramod\cgt_regs\NUM_GROUPS=s32'00000000000000000000000000001000
+
+        +----------Count including submodules.
+        | 
+    35203 wires
+    98371 wire bits
+      922 public wires
+    19682 public wire bits
+      297 ports
+     6325 port bits
+        - memories
+        - memory bits
+        - processes
+    71177 cells
+    21596   $_AND_
+     8580   $_DFFE_PN0P_
+      280   $_DFFE_PN1P_
+       65   $_DFF_PN0_
+    18023   $_MUX_
+     2017   $_NOT_
+    18577   $_OR_
+     2039   $_XOR_
+        9 submodules
+        1   $paramod$75a9a8ec1b64f69d55d29947e59a1e725fca5e79\st_oat
+        1   $paramod$7c0347d0f568afa5cca22efa7bd0f955fec576f2\switch_crossbar
+        1   $paramod$aadb31ecf93a8079b6037bc7fd32a777f7ced7aa\rv32i_fmc
+        5   $paramod$cfe70035a49c6084d5903ee88d941c396fd143dc\input_port_vc
+        1   $paramod\cgt_regs\NUM_GROUPS=s32'00000000000000000000000000001000
+
+Warnings: 26 unique messages, 49 total
+End of script. Logfile hash: fa20b2f619, time: 9.20s, user: 9.98s, system: 0.35s, MEM: 324.57 MB peak
+Yosys 0.68+post (git sha1 a5af9d690, Release, GNU /usr/local/bin/wrapped-cc/g++ 15.2.0)
+Time spent: 31% 52x opt_expr (3 sec), 18% 21x opt_clean (1 sec), ...

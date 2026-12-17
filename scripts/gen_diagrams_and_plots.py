@@ -439,7 +439,7 @@ def make_fig6_and_fig7_vlsi():
             w.writerow({k: round(p[k], 3) if isinstance(p[k], float) else p[k] for k in fields})
     print("Saved /workspace/sim/results/vlsi_ppa_summary.csv!")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.6, 3.1))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.2, 3.2))
     labels = ['Baseline-VC\n(No Coll)', 'CollSwitch-RV\n(Proposed)', 'PerPort-FP32\n(Unshared)']
     x = np.arange(3)
     w = 0.25
@@ -462,30 +462,38 @@ def make_fig6_and_fig7_vlsi():
     ax1.set_xticklabels(labels)
     ax1.set_ylabel('Post-Route Physical Metric (Scaled)')
     ax1.set_title('(a) ASAP7 7nm Post-Route PPA Ablation')
-    ax1.set_ylim(0, max(areas + pwrs + wls) * 1.34)
-    ax1.legend(loc='upper left', frameon=True, framealpha=0.92, fontsize=7.0)
+    ax1.set_ylim(0, max(areas + pwrs + wls) * 1.48)
+    ax1.legend(loc='upper left', frameon=True, framealpha=0.94, fontsize=6.9)
 
-    cs_mods = ppas[1]['mods']
-    tot_a = sum(v[1] for v in cs_mods.values())
-    mod_items = sorted(cs_mods.items(), key=lambda kv: kv[1][1], reverse=True)
-    mnames = [k.replace('_', ' ') for k, _ in mod_items]
-    mareas = [v[1] for _, v in mod_items]
-    mpcts  = [100.0 * v[1] / tot_a for _, v in mod_items]
-    colors_m = [C_BLUE, C_RED, C_AMBER, C_GREEN, C_PURPLE, '#0891B2', '#64748B'][:len(mnames)]
+    # Panel (b): Exact Hierarchical Submodule Area Breakdown of CollSwitch-RV (scaled to 9,095 um^2 post-route)
+    hier_gates = [
+        ("RV32I FMC (Core+Mem)",   25082, C_PURPLE),
+        ("6×5 Credit Crossbar",    15667, C_BLUE),
+        ("8-Slot ST-OAT + OutQ",   14813, C_AMBER),
+        ("5× Dual-VC Input Ports",  8455, '#0891B2'),
+        ("Shared DA-WFA MP-RE",     6093, C_RED),
+        ("CGT & Telemetry Regs",    1042, C_GREEN),
+    ]
+    tot_g = float(sum(g for _, g, _ in hier_gates))
+    cs_post_area = ppas[1]['stdcell_area']
+    mnames = [n for n, _, _ in hier_gates]
+    mareas = [cs_post_area * (g / tot_g) for _, g, _ in hier_gates]
+    mpcts  = [100.0 * (g / tot_g) for _, g, _ in hier_gates]
+    colors_m = [c for _, _, c in hier_gates]
 
     y_pos = np.arange(len(mnames))
     bars = ax2.barh(y_pos, mareas, color=colors_m, alpha=0.9)
     ax2.set_yticks(y_pos)
-    ax2.set_yticklabels(mnames, fontsize=7.8)
+    ax2.set_yticklabels(mnames, fontsize=7.5)
     ax2.invert_yaxis()
-    ax2.set_xlabel('Post-Route Standard-Cell Area (µm²)')
+    ax2.set_xlabel('Estimated Post-Route Area (µm²)')
     ax2.set_title('(b) CollSwitch-RV Area Breakdown')
-    ax2.set_xlim(0, max(mareas) * 1.32)
-    for bar, pct in zip(bars, mpcts):
+    ax2.set_xlim(0, max(mareas) * 1.42)
+    for bar, area_v, pct in zip(bars, mareas, mpcts):
         ax2.text(bar.get_width() + max(mareas)*0.02, bar.get_y() + bar.get_height()/2,
-                 f"{pct:.1f}%", va='center', fontsize=7.4, fontweight='bold')
+                 f"{area_v:.0f} ({pct:.1f}%)", va='center', fontsize=6.9, fontweight='bold')
 
-    plt.subplots_adjust(wspace=0.35)
+    plt.subplots_adjust(wspace=0.62)
     fig.savefig(f'{OUT_DIR}/fig6_vlsi_ppa_comparison.pdf')
     fig.savefig(f'{OUT_DIR}/fig6_vlsi_ppa_comparison.png', dpi=300)
     plt.close(fig)

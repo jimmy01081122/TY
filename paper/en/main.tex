@@ -83,6 +83,7 @@ Package-level chiplet disaggregation standardized by UCIe~\cite{dassharma2022uci
 \caption{Architectural Comparison of CollSwitch-RV Against Representative Collective Switches and Open-Source NoCs}
 \label{tab:related}
 \renewcommand{\arraystretch}{1.12}
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lcccccc@{}}
 \toprule
 \textbf{Architecture} & \textbf{Target Domain} & \textbf{In-Network Precision} & \textbf{OoO Skew Table} & \textbf{Bit-Exact OoO} & \textbf{Control Plane} & \textbf{Open RTL + PnR} \\
@@ -92,7 +93,8 @@ SwitchML~\cite{sapio2021switchml} / ATP~\cite{lao2021atp} & Datacenter Ethernet 
 FlooNoC + Coll.~\cite{fischer2025floonoc,colagrande2025collective} & On-Die ML Accelerator & FP32 / Cluster DCA & In-Order / Local & No & Static AXI & Open RTL (On-Die) \\
 \textbf{CollSwitch-RV (Ours)} & \textbf{Multi-GPU Chiplet} & \textbf{BF16, INT32, 2$\times$INT16, MAX} & \textbf{8-Slot ST-OAT} & \textbf{Yes (DA-WFA)} & \textbf{Embedded RV32I} & \textbf{Open RTL + ASAP7 PnR} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table*}
 
 % ============================================================================
@@ -115,6 +117,7 @@ Fig.~\ref{fig:fabric} illustrates a 16-GPU multi-chiplet scale-up package organi
 \caption{64-Bit Self-Describing Micro-Flit Bitfield Specification}
 \label{tab:flit}
 \renewcommand{\arraystretch}{1.08}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}clcl@{}}
 \toprule
 \textbf{Bits} & \textbf{Field} & \textbf{W} & \textbf{Functional Encoding} \\
@@ -130,7 +133,8 @@ $[43{:}39]$ & \texttt{mcast\_mask}& 5 & Output bitmask (overridden by active CGT
 $[38{:}32]$ & \texttt{parity\_seq}& 7 & Header parity bit + 6-bit sequence tag \\
 $[31{:}0]$  & \texttt{payload}   & 32& \texttt{\{bf16\_hi, bf16\_lo\}} / \texttt{int32} / \texttt{2$\times$int16} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 \subsection{Dual-VC Isolation and Skew-Tolerant ST-OAT}
@@ -168,14 +172,14 @@ A non-zero BF16 operand $x = (-1)^s \cdot (1.f) \cdot 2^{E - 127}$ has an 8-bit 
 A_x = (-1)^s \cdot \left(M \cdot 2^{32}\right) \in \mathbb{Z}_{[-2^{47}, 2^{47}-1]}, \quad x = A_x \cdot 2^{E_a - 127 - 39}.
 \end{equation}
 This Q8.39 fixed-point layout reserves \textbf{8 signed guard bits} ($[47{:}40]$, supporting up to $2^7 = 128$ summed participants without overflow) above the implicit leading-1 at bit~39, and \textbf{32 fractional alignment bits} ($[31{:}0]$) below the 7-bit mantissa ($[38{:}32]$). Given current slot state $(E_a, A_a)$ and incoming operand $(E_b, A_b)$, the intermediate fold update computes:
-\begin{equation}
+\begin{align}
 \label{eq:dawfa_update}
-E' = \max(E_a, E_b), \quad
-A' = \begin{cases}
+E' &= \max(E_a, E_b), \\
+A' &= \begin{cases}
 A_a + \left(A_b \gg_{\text{arith}} \min(E_a - E_b, 40)\right), & E_a \ge E_b, \\
 \left(A_a \gg_{\text{arith}} \min(E_b - E_a, 40)\right) + A_b, & E_b > E_a.
-\end{cases}
-\end{equation}
+\end{cases} \nonumber
+\end{align}
 Critically, \emph{no leading-zero counter, normalization shifter, or rounding logic executes during the $N-1$ intermediate arrivals}. Only once all expected ports arrive does \texttt{dawfa\_to\_bf16} perform a single-shot 48-bit LZC, left-shift normalization, and exact IEEE-754 RNE rounding using guard ($g = \text{norm}[39]$), round ($r = \text{norm}[38]$), and sticky ($st = \bigvee \text{norm}[37{:}0]$) bits.
 
 \begin{theorem}[Bit-Exact Order Invariance of DA-WFA]
@@ -198,6 +202,7 @@ To decouple fabric orchestration from the cycle-critical switching datapath, Col
 \caption{RV32I Fabric Management Core MMIO Register Map (\texttt{0x4000\_0000})}
 \label{tab:mmio}
 \renewcommand{\arraystretch}{1.08}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}llll@{}}
 \toprule
 \textbf{Offset} & \textbf{Register} & \textbf{Access} & \textbf{Fields / Function} \\
@@ -210,7 +215,8 @@ To decouple fabric orchestration from the cycle-critical switching datapath, Col
 \texttt{0x48} & \texttt{STAT\_STALL} & RO  & ST-OAT table-full stall cycle counter \\
 \texttt{0x4C} & \texttt{STAT\_PEAK}  & RO  & High-water mark of ST-OAT slot occupancy \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 % ============================================================================
@@ -301,6 +307,7 @@ Table~\ref{tab:vlsi_ppa} reports complete post-route silicon metrics after Yosys
 \caption{Post-Route ASAP7 7\,nm FinFET Silicon PPA Comparison (OpenROAD RTL-to-GDSII)}
 \label{tab:vlsi_ppa}
 \renewcommand{\arraystretch}{1.10}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}lccc@{}}
 \toprule
 \textbf{Post-Route Metric} & \textbf{Baseline-VC} & \textbf{CollSwitch-RV} & \textbf{PerPort-FP32} \\
@@ -312,18 +319,20 @@ Die Dimensions ($\mu\text{m}$) & $\baseDieDim$ & $\mathbf{\csDieDim}$ & $\fpDieD
 Core Utilization (\%) & \baseUtil      & \textbf{\csUtil}     & \fpUtil \\
 Post-Route $F_{\max}$ (GHz) & \baseFmax & \textbf{\csFmax}    & \fpFmax \\
 Total Power (mW)    & \basePower       & \textbf{\csPower}    & \fpPower \\
+Combinational Power (mW) & 7.2         & \textbf{17.2}        & 23.1 \\
 Routed Wirelength (mm) & \baseWL       & \textbf{\csWL}       & \fpWL \\
 Bit-Exact BF16 OoO  & N/A              & \textbf{Yes (0.0\%)} & No (9.8\%) \\
 Embedded RISC-V Ctrl& No               & \textbf{Yes (RV32I)} & No \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 Fig.~\ref{fig:vlsi_ppa}(a) contrasts the physical PPA trade-offs across all three routed chips, while Fig.~\ref{fig:vlsi_ppa}(b) breaks down CollSwitch-RV's post-route standard-cell area by submodule. Key physical design observations include:
 \begin{enumerate}
-    \item \textbf{Timing Closure Advantage of Single-Shot DA-WFA:} By eliminating the intermediate LZC, normalization shifter, and RNE rounding loop from the accumulation cycle and sharing a single pipelined MP-RE across all ports, CollSwitch-RV achieves \textbf{\csFmax\,GHz} post-route $F_{\max}$---\textbf{\csFmaxRatioVsFP$\times$ higher clock frequency} than \texttt{PerPort-FP32} (\fpFmax\,GHz), whose cascaded unshared FP32 adder tree dominates the critical path.
-    \item \textbf{Compact Split-Plane Control Overhead:} The entire embedded RV32I Fabric Management Core (\texttt{RV32I\_FMC}) plus Collective Group Table (\texttt{CGT\_Regs}) accounts for only a modest fraction of total tile area, delivering autonomous 37-cycle ($\sim$65\,ns) multi-tenant reconfigurability and D2D fault bypass at minimal silicon cost.
-    \item \textbf{Energy Efficiency:} At \csFmax\,GHz with 5 bidirectional 64-bit ports (32-bit reduced payload per cycle), CollSwitch-RV dissipates \csPower\,mW total post-route power, corresponding to an effective switching energy of \textbf{\csEnergyPerByte\,pJ/B} per switch hop.
+    \item \textbf{Timing \& Combinational Power Advantage of Single-Shot DA-WFA:} By eliminating the intermediate LZC, normalization shifter, and RNE rounding loop from the accumulation cycle and sharing a single pipelined MP-RE across all ports, CollSwitch-RV achieves \textbf{\csFmax\,GHz} post-route $F_{\max}$---\textbf{\csFmaxRatioVsFP$\times$ higher clock frequency} than \texttt{PerPort-FP32} (\fpFmax\,GHz), whose cascaded unshared FP32 adder tree dominates the critical path. Moreover, \texttt{CollSwitch-RV} reduces \textbf{combinational power by 25.5\%} ($17.2$\,mW vs.\ $23.1$\,mW in \texttt{PerPort-FP32}) and requires 4{,}044 fewer timing-repair buffers/inverters ($9{,}752$ vs.\ $13{,}796$), while the entire shared 2-lane deterministic DA-WFA engine occupies only \textbf{779\,$\mu\text{m}^2$ (8.6\%)} vs.\ 3{,}172\,$\mu\text{m}^2$ (47.6\%) for \texttt{PerPort-FP32}'s unshared arithmetic—a \textbf{4.07$\times$ reduction in arithmetic-engine silicon area}.
+    \item \textbf{Sequential Storage Overhead \& SRAM Amortization:} Total standard-cell area of \texttt{CollSwitch-RV} (\csStdArea\,$\mu\text{m}^2$) exceeds \texttt{PerPort-FP32} (\fpStdArea\,$\mu\text{m}^2$) primarily because open-source ASAP7 synthesizes the embedded \texttt{RV32I\_FMC} (3{,}206\,$\mu\text{m}^2$, 35.3\%, including 128$\times$32-bit IMEM/DMEM/RegFile) and 8-slot ST-OAT (1{,}893\,$\mu\text{m}^2$, 20.8\%) into standard-cell flip-flops ($8{,}875$ sequential cells vs.\ $3{,}366$). Replacing these arrays with 7\,nm SRAM macros and amortizing one RV32I core across 8--16 wide 256b/512b datapath slices shrinks control overhead below 5\%, while delivering autonomous 37-cycle ($\sim$66\,ns) dynamic partitioning and D2D fault bypass.
+    \item \textbf{Routing Cleanliness \& Energy Efficiency:} All three routed chips complete TritonRoute detail routing across M2--M7 with \textbf{0 antenna/net violations} and positive hold slack ($+36.4$ to $+36.7$\,ps). At \csFmax\,GHz across 5 bidirectional ports, CollSwitch-RV dissipates \csPower\,mW total power (\textbf{\csEnergyPerByte\,pJ/B} payload switching energy).
 \end{enumerate}
 
 Fig.~\ref{fig:layouts} presents actual high-resolution physical layout die shots rendered directly from OpenROAD's final post-route databases (\texttt{6\_final.odb}), illustrating complete M2--M7 signal routing, dense standard-cell placement, and balanced H-tree clock distribution across our routed CollSwitch-RV and PerPort-FP32 tiles.

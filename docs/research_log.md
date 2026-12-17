@@ -90,3 +90,27 @@ During multi-chiplet simulation development, careful inspection uncovered three 
 ### 4.3 ASAP7 7nm OpenROAD Physical Implementation Discoveries
 - **`baseline_vc_switch_top`** completed full RTL-to-GDSII in 338 s: `3,027 µm²` std-cell area (`6,198 µm²` die, `78.73 × 78.73 µm`), **WNS = 0.00 ps** ($F_{\max} = 1.023$ GHz), `18.3 mW` total power, `103,877 µm` routed wirelength across M2–M7, passing `6_final_lec`!
 - **`collswitch_rv_top`** & **`perport_fp32_switch_top`** are undergoing full Placement, CTS, and TritonRoute detailed routing in ASAP7 7nm; initial post-placement timing already confirms that our single-shot DA-WFA pipeline achieves **~1.54× higher $F_{\max}$** than the unshared per-port FP32 reduction tree!
+
+
+---
+
+## Entry 05 — Complete ASAP7 7nm Post-Route Silicon Results & Final Paper Synthesis (2026-12-17)
+
+### 5.1 Complete 3-Way Post-Route PPA Summary (ASAP7 7nm, OpenROAD 26Q4)
+All three RTL designs completed full Yosys gate-level synthesis, OpenROAD floorplanning, power grid, placement, CTS, TritonRoute detailed routing (M2–M7, **0 antenna/net violations**), RCX parasitic extraction, and OpenSTA post-route signoff:
+
+| Metric | Baseline-VC | CollSwitch-RV | PerPort-FP32 |
+|---|---:|---:|---:|
+| Active Std Cells | 19,791 | **58,871** | 53,937 |
+| Std-Cell Area (µm²) | 3,027 | **9,095** | 6,664 |
+| Die Dimensions (µm) | 78.7 × 78.7 | **138.4 × 138.4** | 115.9 × 115.9 |
+| Post-Route $F_{\max}$ (GHz) | 1.02 | **0.56** | 0.37 |
+| Hold Slack (ps) | +36.40 | **+36.71** | +36.69 |
+| Total Power (mW) | 18.3 | **46.2** | 35.8 |
+| Combinational Power (mW) | 7.2 | **17.2** | 23.1 |
+| Routed Wirelength (mm) | 103.9 | **353.5** | 237.9 |
+
+### 5.2 Key Engineering Conclusions
+1. **1.54× Higher Post-Route $F_{\max}$ & 25.5% Lower Combinational Power** than `PerPort-FP32`, with **4,044 fewer timing-repair buffers/inverters**.
+2. **4.07× Smaller Arithmetic Engine Area:** Shared 2-lane 48-bit DA-WFA MP-RE + single-shot RNE occupies only `779 µm²` (`8.6%`) vs. `3,172 µm²` (`47.6%`) in `PerPort-FP32`.
+3. **Transparent Sequential Trade-Off:** Synthesizing RV32I IMEM/DMEM/RegFile (`3,206 µm²`, `35.3%`) and 8-slot ST-OAT (`1,893 µm²`, `20.8%`) into flip-flops dominates total area in open-source ASAP7 without SRAM macros—clearly quantifying the opportunity for SRAM macro substitution and wide-link slice amortization.

@@ -94,6 +94,7 @@ UCIe 標準~\cite{dassharma2022ucie_tcpmt,dassharma2023ucie} 推動了多晶片�
 \caption{CollSwitch-RV 與代表性集體運算交換器及開源 NoC 架構之比較}
 \label{tab:related_zh}
 \renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lcccccc@{}}
 \toprule
 \textbf{架構名稱} & \textbf{目標應用領域} & \textbf{網路內支援精度} & \textbf{亂序抗偏斜表} & \textbf{亂序位元決定性} & \textbf{控制平面} & \textbf{開源 RTL + 實體繞線} \\
@@ -103,7 +104,8 @@ SwitchML~\cite{sapio2021switchml} / ATP~\cite{lao2021atp} & 資料中心乙太�
 FlooNoC + Coll.~\cite{fischer2025floonoc,colagrande2025collective} & 單晶粒 AI 加速器 & FP32 / 叢集 DCA & 循序／本地 & 否 & 靜態 AXI & 開源 RTL（單晶粒） \\
 \textbf{CollSwitch-RV（本文）} & \textbf{多 GPU 小晶片} & \textbf{BF16, INT32, 2$\times$INT16, MAX} & \textbf{8 槽位 ST-OAT} & \textbf{是（DA-WFA）} & \textbf{嵌入式 RV32I} & \textbf{開源 RTL + ASAP7 PnR} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table*}
 
 % ============================================================================
@@ -126,6 +128,7 @@ FlooNoC + Coll.~\cite{fischer2025floonoc,colagrande2025collective} & 單晶粒 A
 \caption{64 位元自描述微片（Micro-Flit）位元欄位規格}
 \label{tab:flit_zh}
 \renewcommand{\arraystretch}{1.10}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}clcl@{}}
 \toprule
 \textbf{位元範圍} & \textbf{欄位名稱} & \textbf{寬度} & \textbf{功能編碼說明} \\
@@ -141,7 +144,8 @@ $[43{:}39]$ & \texttt{mcast\_mask} & 5  & 輸出多播位元遮罩（由有效 C
 $[38{:}32]$ & \texttt{parity\_seq} & 7  & 標頭同位檢查位元與 6 位元序號 \\
 $[31{:}0]$  & \texttt{payload}     & 32 & \texttt{\{bf16\_hi, bf16\_lo\}} / \texttt{int32} / \texttt{2$\times$int16} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 \subsection{雙虛擬通道隔離與抗偏斜亂序聚合表（ST-OAT）}
@@ -179,14 +183,14 @@ S \;\ge\; \left\lceil \lambda \cdot \left(\mathbb{E}[T_{\text{skew}}] + T_{\text
 A_x = (-1)^s \cdot \left(M \cdot 2^{32}\right) \in \mathbb{Z}_{[-2^{47}, 2^{47}-1]}, \quad x = A_x \cdot 2^{E_a - 127 - 39}.
 \end{equation}
 該格式於隱含位元 1（位元 39）上方保留 \textbf{8 位元符號保護位元}（$[47{:}40]$，最多可累加 128 個參與者絕不溢位），並於尾數下方保留 \textbf{32 位元小數對齊位元}（$[31{:}0]$）。每次中間抵達僅執行純整數對齊加法，\emph{完全省略前導零計數、正規化移位與中間捨入}：
-\begin{equation}
+\begin{align}
 \label{eq:dawfa_upd_zh}
-E' = \max(E_a, E_b), \quad
-A' = \begin{cases}
+E' &= \max(E_a, E_b), \\
+A' &= \begin{cases}
 A_a + \left(A_b \gg_{\text{arith}} \min(E_a - E_b, 40)\right), & E_a \ge E_b, \\
 \left(A_a \gg_{\text{arith}} \min(E_b - E_a, 40)\right) + A_b, & E_b > E_a.
-\end{cases}
-\end{equation}
+\end{cases} \nonumber
+\end{align}
 直到最終參與者抵達後，\texttt{dawfa\_to\_bf16} 才執行唯一一次 48 位元 LZC、左移正規化與嚴格 IEEE-754 RNE 捨入。
 
 \begin{theorem}[DA-WFA 之位元精確排列不變性]
@@ -209,6 +213,7 @@ $\Delta E \le 32$ 涵蓋 $2^{32} \approx 4.29 \times 10^9$（9.6 個數量級）
 \caption{RV32I 織網管理核心 MMIO 暫存器映射表（基底 \texttt{0x4000\_0000}）}
 \label{tab:mmio_zh}
 \renewcommand{\arraystretch}{1.10}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}llll@{}}
 \toprule
 \textbf{位址偏移} & \textbf{暫存器} & \textbf{權限} & \textbf{欄位與功能} \\
@@ -221,7 +226,8 @@ $\Delta E \le 32$ 涵蓋 $2^{32} \approx 4.29 \times 10^9$（9.6 個數量級）
 \texttt{0x48}       & \texttt{STAT\_STALL}& RO  & ST-OAT 滿載停頓週期數 \\
 \texttt{0x4C}       & \texttt{STAT\_PEAK} & RO  & ST-OAT 歷史最高槽位佔用數 \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 % ============================================================================
@@ -249,6 +255,7 @@ $\Delta E \le 32$ 涵蓋 $2^{32} \approx 4.29 \times 10^9$（9.6 個數量級）
 \caption{蒙地卡羅排列不變性與相對誤差分析（2{,}000 次實驗 $\times$ 12 種排列）}
 \label{tab:numerical_zh}
 \renewcommand{\arraystretch}{1.10}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}lcrrrrr@{}}
 \toprule
 \multirow{2}{*}{\textbf{張量分佈情境}} & \multirow{2}{*}{$N$} & \multicolumn{3}{c}{\textbf{非決定性比例 (\%)}} & \multicolumn{2}{c}{\textbf{平均相對誤差}} \\
@@ -267,7 +274,8 @@ $\Delta E \le 32$ 涵蓋 $2^{32} \approx 4.29 \times 10^9$（9.6 個數量級）
                           & 8  & 100.0 & 7.35 & \textbf{0.00} & $1.07\text{e+}0$ & $\mathbf{1.33\text{e-}3}$ \\
                           & 16 & 100.0 & 9.75 & \textbf{0.00} & $2.12\text{e+}0$ & $\mathbf{1.36\text{e-}3}$ \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 \begin{figure}[t]
@@ -312,6 +320,7 @@ $\Delta E \le 32$ 涵蓋 $2^{32} \approx 4.29 \times 10^9$（9.6 個數量級）
 \caption{ASAP7 7\,nm FinFET 繞線後實體晶片 PPA 比較（OpenROAD RTL-to-GDSII）}
 \label{tab:vlsi_ppa_zh}
 \renewcommand{\arraystretch}{1.12}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}lccc@{}}
 \toprule
 \textbf{繞線後實體設計指標} & \textbf{Baseline-VC} & \textbf{CollSwitch-RV} & \textbf{PerPort-FP32} \\
@@ -323,18 +332,20 @@ $\Delta E \le 32$ 涵蓋 $2^{32} \approx 4.29 \times 10^9$（9.6 個數量級）
 核心面積利用率（\%）       & \baseUtil       & \textbf{\csUtil}     & \fpUtil \\
 繞線後最高頻率 $F_{\max}$（GHz） & \baseFmax  & \textbf{\csFmax}    & \fpFmax \\
 繞線後總功耗（mW）         & \basePower      & \textbf{\csPower}    & \fpPower \\
+組合邏輯功耗（mW）         & 7.2             & \textbf{17.2}        & 23.1 \\
 詳細繞線總長度（mm）       & \baseWL         & \textbf{\csWL}       & \fpWL \\
 亂序 BF16 位元決定性       & 不適用          & \textbf{是（0.0\%）} & 否（9.8\%） \\
 嵌入式 RISC-V 動態控制     & 無              & \textbf{有（RV32I）} & 無 \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 圖~\ref{fig:vlsi_ppa_zh}(a) 對比三組繞線後晶片之面積、總功耗與繞線長度，圖~\ref{fig:vlsi_ppa_zh}(b) 則拆解 CollSwitch-RV 各子模組之標準元件面積佔比。關鍵實體設計發現包括：
 \begin{enumerate}
-    \item \textbf{單次 DA-WFA 之時序收斂優勢：}因免除中間週期的 LZC、正規化與捨入迴路並共享單一管線化 MP-RE，CollSwitch-RV 達成 \textbf{\csFmax\,GHz} 繞線後頻率，較每埠獨立 FP32 樹（\fpFmax\,GHz）高出 \textbf{\csFmaxRatioVsFP$\times$}。
-    \item \textbf{精簡控制面成本：}嵌入式 \texttt{RV32I\_FMC} 與 \texttt{CGT\_Regs} 僅佔整體晶粒面積極小比例，卻賦予交換器 37 週期內零氣泡多租戶切分與 D2D 鏈路故障繞道能力。
-    \item \textbf{高能效交換：}於 \csFmax\,GHz 滿載 5 埠雙向運行時，總功耗為 \csPower\,mW，換算每跳資料交換能耗僅 \textbf{\csEnergyPerByte\,pJ/B}。
+    \item \textbf{單次 DA-WFA 之時序、組合功耗與運算面積優勢：}因免除中間週期的 LZC、正規化與捨入迴路並共享單一管線化 MP-RE，CollSwitch-RV 達成 \textbf{\csFmax\,GHz} 繞線後頻率，較每埠獨立 FP32 樹（\fpFmax\,GHz）高出 \textbf{\csFmaxRatioVsFP$\times$}；同時\textbf{組合邏輯功耗降低 25.5\%}（$17.2$\,mW 對比 \texttt{PerPort-FP32} 之 $23.1$\,mW），且時序修補緩衝器／反相器減少 4{,}044 顆（$9{,}752$ 對比 $13{,}796$）。整體共享雙通道決定性 DA-WFA 運算引擎僅佔 \textbf{779\,$\mu\text{m}^2$（8.6\%）}，相較 \texttt{PerPort-FP32} 獨立算術邏輯之 3{,}172\,$\mu\text{m}^2$（47.6\%），實現 \textbf{4.07$\times$ 算術單元矽面積縮減}。
+    \item \textbf{循序儲存成本與 SRAM 攤提分析：}\texttt{CollSwitch-RV} 總標準元件面積（\csStdArea\,$\mu\text{m}^2$）高於 \texttt{PerPort-FP32}（\fpStdArea\,$\mu\text{m}^2$），主因開源 ASAP7 流程將嵌入式 \texttt{RV32I\_FMC}（3{,}206\,$\mu\text{m}^2$、35.3\%，含 128$\times$32 位元 IMEM/DMEM/暫存器檔）與 8 槽位 ST-OAT（1{,}893\,$\mu\text{m}^2$、20.8\%）全數合成為標準元件正反器（$8{,}875$ 顆對比 $3{,}366$ 顆）。若於量產製程替換為 7\,nm SRAM 巨集並將單一 RV32I 核心攤提於 8--16 組 256/512 位元資料切片，控制面開銷將低於 5\%，同時賦予系統 37 週期（約 66\,ns）零氣泡多租戶重組與故障隔離能力。
+    \item \textbf{零違規繞線與能效表現：}三組設計皆於 M2--M7 金屬層完成 TritonRoute 詳細繞線，達成 \textbf{0 項天線／繞線違規}與正向保持時間裕度（$+36.4$ 至 $+36.7$\,ps）；於 \csFmax\,GHz 滿載 5 埠雙向運行時，總功耗為 \csPower\,mW，有效資料交換能耗為 \textbf{\csEnergyPerByte\,pJ/B}。
 \end{enumerate}
 
 圖~\ref{fig:layouts_zh} 展示直接從 OpenROAD 最終繞線後資料庫（\texttt{6\_final.odb}）渲染輸出之高解析度實體晶粒佈局圖，完整呈現 M2--M7 金屬繞線層、標準元件密度配置以及時脈樹分佈。
@@ -351,7 +362,7 @@ $\Delta E \le 32$ 涵蓋 $2^{32} \approx 4.29 \times 10^9$（9.6 個數量級）
 \includegraphics[width=0.96\textwidth]{../figures/fig7_physical_layouts.png}
 \caption{直接由 OpenROAD \texttt{6\_final.odb} 輸出之 ASAP7 7\,nm 實際繞線後實體佈局圖：(a) \texttt{CollSwitch-RV} 完整 M2--M7 金屬繞線；(b) \texttt{CollSwitch-RV} 標準元件佈局與 CTS 時脈樹；(c) \texttt{PerPort-FP32} 對照架構繞線結果。}
 \label{fig:layouts_zh}
-\end{figure}
+\end{figure*}
 
 % ============================================================================
 \section{討論與未來工作}

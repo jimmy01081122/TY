@@ -28,3 +28,10 @@ paper/*/*.toc
 paper/*/*.fls
 paper/*/*.fdb_latexmk
 paper/*/*.synctex.gz
+
+# Exclude bulky OpenROAD working tree (curated post-route reports & layouts are in pnr/results_summary/)
+pnr/work/
+paper/en/main.pdf
+paper/zh/main.pdf
+paper/en/en_page-*.png
+paper/zh/zh_page-*.png
