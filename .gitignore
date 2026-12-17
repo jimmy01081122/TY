@@ -1,0 +1,30 @@
+# Build & temporary artifacts (keep final reports, figures, and PDFs!)
+sim/build/
+sim/obj_dir/
+*.vcd
+*.fst
+*.vvp
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OpenROAD intermediate giant odb/gds temp dumps (we keep key reports, metrics, layout PNGs, and final netlists)
+pnr/work/*/results/*/1_*.odb
+pnr/work/*/results/*/2_*.odb
+pnr/work/*/results/*/3_*.odb
+pnr/work/*/results/*/4_*.odb
+pnr/work/*/results/*/5_*.odb
+pnr/work/*/results/*/6_final.odb
+pnr/work/*/results/*/6_final.gds
+pnr/work/*/objects/
+
+# LaTeX build intermediates
+paper/*/*.aux
+paper/*/*.bbl
+paper/*/*.blg
+paper/*/*.log
+paper/*/*.out
+paper/*/*.toc
+paper/*/*.fls
+paper/*/*.fdb_latexmk
+paper/*/*.synctex.gz

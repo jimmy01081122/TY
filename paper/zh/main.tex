@@ -1,0 +1,373 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{xeCJK}
+\setCJKmainfont{Noto Serif CJK TC}
+\setCJKsansfont{Noto Sans CJK TC}
+\setCJKmonofont{Noto Sans Mono CJK TC}
+\XeTeXlinebreaklocale "zh"
+\XeTeXlinebreakskip = 0pt plus 1pt
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!65!black,
+  citecolor=green!50!black,
+  urlcolor=blue!65!black
+}
+
+\renewcommand{\figurename}{圖}
+\renewcommand{\tablename}{表}
+\renewcommand{\refname}{參考文獻}
+
+\newtheorem{theorem}{定理}
+
+% 匯入由 OpenROAD ASAP7 7nm 繞線後報告自動萃取之矽晶片 PPA 數據
+\input{../vlsi_metrics.tex}
+
+\begin{document}
+
+\title{CollSwitch-RV：面向多 GPU 小晶片互連架構之基於 RISC-V 管理、抗偏斜且具決定性網路內集體運算交換器設計}
+
+\author{
+\IEEEauthorblockN{VLSI 與計算機結構研究團隊}
+\IEEEauthorblockA{開源系統晶片架構研究計畫\\
+研究進度儲存庫：\texttt{github.com/jimmy01081122/TY}}
+}
+
+\maketitle
+
+\begin{abstract}
+隨著大型語言模型（LLM）分散式訓練與張量平行（Tensor Parallelism）推論規模持續擴張，多 GPU 小晶片（Chiplet）封裝系統日益受限於 \texttt{AllReduce} 與 \texttt{ReduceScatter} 等集體通訊（Collective Communication）瓶頸。雖然如 NVSwitch 搭配 NVLink SHARP 之網路內約化（In-Network Reduction）交換器架構可相較於環狀演算法（Ring AllReduce）減半對分頻寬需求，但在異質晶片間互連（Die-to-Die, D2D，如 UCIe）之多小晶片系統中，仍面臨三大緊密耦合之架構與超大型積體電路（VLSI）物理設計挑戰：(1) 跨晶片延遲抖動與落後者偏斜（Straggler Skew）會導致傳統循序阻塞式（In-Order Blocking）約化路由器停頓，並對並行點對點（P2P）單播流量引發嚴重的佇列頭阻塞（Head-of-Line, HoL Blocking）；(2) 為了容忍偏斜而採用亂序（Out-of-Order, OoO）操作數摺疊時，會破壞浮點數（BF16/FP32）加法結合律，導致梯度約化結果隨封包抵達順序產生非決定性發散；(3) 若於交換器每一連接埠各自複製完整的 IEEE-754 FP32 約化管線，將造成矽面積、繞線長度與關鍵路徑延遲劇烈膨脹。為在純數位標準元件 VLSI 電路下解決上述難題（完全排除 CIM 與 PIM 電路），本文提出 \textbf{CollSwitch-RV}——一套開源、由嵌入式 RISC-V 管理的抗偏斜決定性網路內集體運算交換器微架構。CollSwitch-RV 整合了具嚴格虛擬通道隔離之雙 VC 信用制交換器、支援單週期釋放輸入緩衝之 8 槽位\emph{抗偏斜亂序聚合表（ST-OAT）}、採用 48 位元\emph{動態基準寬定點累加器（DA-WFA）}搭配單次最終 IEEE-754 RNE 正規化之共享雙通道\emph{混合精度約化引擎（MP-RE）}，以及零氣泡控制面之嵌入式 \emph{RV32I 織網管理核心（FMC）}。經由週期精確 RTL 驗證、蒙地卡羅數值分析，以及完整 Docker 容器化 OpenROAD ASAP7 7\,nm FinFET 之閘級合成、佈局（Placement）、時脈樹合成（CTS）與繞線（Routing）流程驗證，CollSwitch-RV 實現了 \textbf{0.00\%} 排列非決定性（相較循序 BF16 高達 100\% 與 FP32 抵銷情境之 9.75\%）、16-GPU \texttt{AllReduce} 較 Ring 加速 \textbf{1.87$\times$--2.02$\times$}、在 12 週期 D2D 偏斜下較循序約化交換器加速 \textbf{1.58$\times$}、混合流量下單播 P99 尾端延遲降低 \textbf{17$\times$}，並於 7\,nm 繞線後矽晶片達到較每埠獨立 FP32 交換器高 \textbf{\csFmaxRatioVsFP$\times$} 之最高操作頻率 $F_{\max}$ 與僅 \textbf{\csStdArea\,$\mu$m$^2$} 之標準元件面積。
+\end{abstract}
+
+\begin{IEEEkeywords}
+多 GPU 交換器、網路內集體約化、小晶片互連（Chiplet）、晶片上網路（NoC）、RISC-V、決定性浮點運算、BF16、ASAP7、OpenROAD、VLSI 實體設計。
+\end{IEEEkeywords}
+
+% ============================================================================
+\section{緒論}
+\label{sec:intro}
+% ============================================================================
+現代生成式人工智慧（AI）與大型語言模型（LLM）工作負載的參數量與算力需求呈指數成長，使單顆巨型晶粒（Monolithic Die）與傳統 PCIe 匯流排已難以滿足多加速器垂直擴展（Scale-Up）頻寬需求~\cite{foley2017nvlink,ishii2018nvswitch}。在張量平行（TP）與分散式資料平行運算中，\texttt{AllReduce}、\texttt{ReduceScatter} 與 \texttt{Broadcast} 等同步集體通訊原語往往佔據整體訓練與推論延遲的 25\% 至 50\%。產業界如 NVIDIA NVSwitch 結合 NVLink SHARP~\cite{ishii2018nvswitch,graham2016sharp,graham2020sharpv2} 透過將約化運算直接嵌入交換器矽晶片內部，成功將每顆 GPU 之雙向鏈路傳輸量減半；與此同時，光罩尺寸限制推動系統邁向以通用小晶片互連標準（UCIe）~\cite{dassharma2022ucie_tcpmt,dassharma2023ucie} 銜接的多小晶片（Multi-Chiplet）先進封裝架構。
+
+然而，將網路內集體約化引擎導入\emph{解耦式多小晶片}交換器織網（Fabric）時，會引發四項在現有開源硬體文獻中尚未被系統性解決的計算機結構與 VLSI 實體設計衝突：
+\begin{enumerate}
+    \item \textbf{D2D 抵達偏斜與佇列頭阻塞（HoL Blocking）：}不同於均勻的單晶粒網狀 NoC，多小晶片封裝同時存在低延遲的晶粒內鏈路與高延遲、具抖動特性的跨中介層（Interposer）UCIe 鏈路（受限於鏈路層 CRC 重傳與相位偏斜）~\cite{yin2018modular,dassharma2023ucie}。傳統循序阻塞式約化交換器在等待落後小晶片操作數抵達期間會鎖死輸入虛擬通道（VC），不僅導致多串流集體吞吐量崩跌，更會對並行點對點（P2P）單播流量產生嚴重的 HoL 阻塞。
+    \item \textbf{亂序聚合下之浮點數非結合性（Non-Associativity）：}為了隱藏 D2D 偏斜而允許操作數依抵達順序亂序摺疊時，將觸發 IEEE-754 浮點加法不滿足結合律之數值難題：$\mathrm{fl}(\mathrm{fl}(a+b)+c) \neq \mathrm{fl}(a+\mathrm{fl}(b+c))$~\cite{demmel2013reproducible}。在 LLM 訓練主流格式 BFLOAT16（BF16）~\cite{kalamkar2019bfloat16} 下，16-GPU 集體約化有高達 99.85\%--100\% 的機率因網路抖動產生位元不一致，嚴重衝擊分散式訓練之可重現性與除錯驗證。
+    \item \textbf{每埠獨立 FP32 約化單元之 VLSI PPA 膨脹：}若在每個交換器連接埠或跨埠約化樹皆配置完整的 IEEE-754 FP32 對齊—加法—正規化—捨入管線，將導致組合邏輯關鍵路徑過長、繞線擁塞惡化與功耗急劇上升。
+    \item \textbf{靜態集體樹與多租戶動態重組之矛盾：}現代多 GPU 封裝常需動態切分並行的多租戶群組（例如同時執行兩組 $\text{TP}=4$ 或一組 $\text{TP}=8$）並在 D2D 鏈路故障時即時隔離失效通道，同時不可在週期關鍵的資料路徑引入軟體延遲。
+\end{enumerate}
+
+為以純數位標準元件 VLSI 架構（嚴格排除記憶體內運算 CIM 與近記憶體運算 PIM）全面解決上述四大難題，本文提出 \textbf{CollSwitch-RV}，並完成自可合成 RTL 至 ASAP7 7\,nm 閘級合成、佈局、時脈樹合成與詳細繞線之完整實作與量化評估。本文主要研究貢獻如下：
+\begin{itemize}
+    \item \textbf{具雙 VC 隔離與 ST-OAT 之抗偏斜交換器微架構：}設計 5 埠、64 位元自描述微片（Micro-Flit）信用制交換器，嚴格隔離 VC0（單播 P2P）與 VC1（集體／多播），並引入 8 槽位關聯式\emph{抗偏斜亂序聚合表（ST-OAT）}，於操作數抵達後單週期摺疊並立即歸還 VC1 信用，徹底消除 HoL 阻塞並吸收多週期 D2D 偏斜。
+    \item \textbf{共享決定性 DA-WFA 混合精度約化引擎（MP-RE）：}提出基於 48 位元\emph{動態基準寬定點累加器（DA-WFA）}之共享雙通道約化管線，將前導零計數（LZC）、桶形移位正規化與 IEEE-754 RNE 捨入延遲至最終參與者抵達後僅執行一次。本文以數學定理嚴格證明 DA-WFA 在參與數 $k \le 128$ 且指數跨度 $\Delta E \le 32$（動態範圍達 $4.29 \times 10^9$）下達到 \textbf{100\% 位元精確排列不變性}，同時無縫共用硬體支援 \texttt{INT32}、\texttt{2$\times$INT16} 與 \texttt{INT32\_MAX}。
+    \item \textbf{分離控制面嵌入式 RV32I 織網管理核心（FMC）：}內嵌精簡型四階段多週期 RV32I 處理器核心，透過記憶體映射 I/O（MMIO）動態編程集體群組表（CGT）、故障遮罩與即時遙測計數器，於 \textbf{37 個時脈週期}內零氣泡完成多租戶重組與 D2D 故障繞道隔離。
+    \item \textbf{全開源 Docker 容器化驗證與 7\,nm 實體晶片評估：}採用全開源 Docker 工具鏈（Verilator、Icarus Verilog、Yosys 與 OpenROAD ASAP7 7\,nm PDK~\cite{clark2016asap7,ajayi2019openroad}），完成 RTL 自檢測試、24/24 排列位元精確驗證、8/16-GPU 小晶片系統模擬，以及 \texttt{Baseline-VC}、\texttt{CollSwitch-RV} 與 \texttt{PerPort-FP32} 三組完整繞線後（Post-Route）PPA 消融分析。
+\end{itemize}
+
+% ============================================================================
+\section{研究背景與相關文獻}
+\label{sec:related}
+% ============================================================================
+\subsection{網路內集體約化交換器與晶片上網路}
+Mellanox/NVIDIA 所提出的 SHArP~\cite{graham2016sharp,graham2020sharpv2} 首創於 InfiniBand 交換器晶片內建階層式約化樹以卸載 MPI 集體運算，隨後延伸至 NVSwitch 與 NVLink SHARP 服務高密度多 GPU 伺服器~\cite{foley2017nvlink,ishii2018nvswitch}；惟其微架構屬專有商業矽智財且未公開 RTL 與實體設計細節。資料中心網路領域之 SwitchML~\cite{sapio2021switchml} 與 ATP~\cite{lao2021atp} 利用可程式化 P4 交換器執行梯度聚合，但受限於 P4 管線僅支援整數定點運算，須仰賴主機端縮放量化，無法原生處理 BF16 浮點動態範圍。
+
+在開源 VLSI NoC 領域，OpenPiton~\cite{balkind2016openpiton} 建立了可擴展多核 RISC-V 研究平台，而 FlooNoC~\cite{fischer2025floonoc} 則以寬物理鏈路與端對端 AXI4 達成每跳 $0.15\,\text{pJ/B}$ 的高能效表現。近期 Colagrande 等人~\cite{colagrande2025collective} 進一步透過直接運算存取（DCA）為 FlooNoC 擴充輕量集體約化能力（約 16.9\% 路由器面積開銷）。然而，現有開源 NoC 多假設均勻單晶粒環境且採用非決定性浮點累加，未能同時解決跨小晶片 D2D 偏斜阻塞與亂序數值一致性問題。
+
+\subsection{小晶片互連標準與可重現浮點運算}
+UCIe 標準~\cite{dassharma2022ucie_tcpmt,dassharma2023ucie} 推動了多晶片封裝生態系，但也帶來跨晶粒延遲異質性與模組化無死鎖路由限制~\cite{yin2018modular}。另一方面，Demmel 與 Nguyen~\cite{demmel2013reproducible} 提出可重現浮點加總演算法以克服平行運算非結合性，而經典 Kulisch 超級累加器雖能覆蓋完整指數空間，但其 279 位元以上之暫存器寬度對多槽位交換器聚合表而言面積成本過高。表~\ref{tab:related_zh} 統整 CollSwitch-RV 與代表性架構之關鍵差異。
+
+\begin{table*}[t]
+\centering
+\caption{CollSwitch-RV 與代表性集體運算交換器及開源 NoC 架構之比較}
+\label{tab:related_zh}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{架構名稱} & \textbf{目標應用領域} & \textbf{網路內支援精度} & \textbf{亂序抗偏斜表} & \textbf{亂序位元決定性} & \textbf{控制平面} & \textbf{開源 RTL + 實體繞線} \\
+\midrule
+NVSwitch / NVLS~\cite{ishii2018nvswitch,graham2020sharpv2} & 多 GPU 擴展織網 & FP16/BF16/FP32/INT & 固定樹緩衝 & 否（固定樹） & 專有架構 & 否 \\
+SwitchML~\cite{sapio2021switchml} / ATP~\cite{lao2021atp} & 資料中心乙太網路 & INT32（需量化） & 雜湊槽位 & 是（僅整數） & P4 / 主機 & 僅 P4 程式碼 \\
+FlooNoC + Coll.~\cite{fischer2025floonoc,colagrande2025collective} & 單晶粒 AI 加速器 & FP32 / 叢集 DCA & 循序／本地 & 否 & 靜態 AXI & 開源 RTL（單晶粒） \\
+\textbf{CollSwitch-RV（本文）} & \textbf{多 GPU 小晶片} & \textbf{BF16, INT32, 2$\times$INT16, MAX} & \textbf{8 槽位 ST-OAT} & \textbf{是（DA-WFA）} & \textbf{嵌入式 RV32I} & \textbf{開源 RTL + ASAP7 PnR} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ============================================================================
+\section{CollSwitch-RV 系統與微架構設計}
+\label{sec:arch}
+% ============================================================================
+\subsection{階層式多小晶片織網與 64 位元微片協定}
+\label{sec:fabric}
+圖~\ref{fig:fabric_zh} 展示基於 5 埠 CollSwitch-RV 小晶片所建構之 16-GPU 兩層階層式封裝互連架構（包含 4 顆葉交換器各連接 4 顆 GPU，並透過第 4 埠經由 UCIe D2D 主幹級聯至脊交換器；8-GPU 系統則由 2 葉 1 脊組成）。交換器採用無蟲洞鎖死之信用制流量控制~\cite{dally2004interconnection} 與 \textbf{64 位元自描述微片（Micro-Flit）} 格式（表~\ref{tab:flit_zh}）。每個微片同時攜帶 32 位元控制標頭與 32 位元資料負載（\texttt{2$\times$BF16}、\texttt{2$\times$INT16} 或 \texttt{1$\times$INT32}），使任意抵達的集體微片皆能於單週期獨立摺疊進入 ST-OAT，避免多微片封包鎖死輸入通道；在 256 位元或 512 位元寬鏈路應用中，僅需並聯多組位元切片（Bit-Sliced）資料路徑並共用同一控制標頭即可線性擴展頻寬。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig1_system_chiplet_fabric.pdf}
+\caption{基於 5 埠 CollSwitch-RV 葉／脊交換小晶片之 16-GPU 多小晶片互連封裝架構，呈現異質 UCIe D2D 鏈路、多租戶群組切分與獨立 RV32I 控制平面。}
+\label{fig:fabric_zh}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{64 位元自描述微片（Micro-Flit）位元欄位規格}
+\label{tab:flit_zh}
+\renewcommand{\arraystretch}{1.10}
+\begin{tabular}{@{}clcl@{}}
+\toprule
+\textbf{位元範圍} & \textbf{欄位名稱} & \textbf{寬度} & \textbf{功能編碼說明} \\
+\midrule
+$[63{:}62]$ & \texttt{pkt\_type}   & 2  & \texttt{00}: P2P, \texttt{01}: 約化, \texttt{10}: 多播, \texttt{11}: 管理 \\
+$[61]$      & \texttt{vc\_id}      & 1  & \texttt{0}: VC0（單播 P2P）, \texttt{1}: VC1（集體運算） \\
+$[60{:}58]$ & \texttt{dst\_port}   & 3  & 單播目標埠（$0..4$）或級聯根埠 \\
+$[57{:}55]$ & \texttt{src\_port}   & 3  & 來源連接埠編號（$0..4$） \\
+$[54{:}52]$ & \texttt{coll\_grp}   & 3  & 多租戶集體群組編號（$0..7$） \\
+$[51{:}50]$ & \texttt{red\_op}     & 2  & \texttt{00}: BF16, \texttt{01}: INT32, \texttt{10}: 2$\times$I16, \texttt{11}: MAX \\
+$[49{:}44]$ & \texttt{tag\_id}     & 6  & 張量區塊交易標籤（$0..63$） \\
+$[43{:}39]$ & \texttt{mcast\_mask} & 5  & 輸出多播位元遮罩（由有效 CGT 覆寫） \\
+$[38{:}32]$ & \texttt{parity\_seq} & 7  & 標頭同位檢查位元與 6 位元序號 \\
+$[31{:}0]$  & \texttt{payload}     & 32 & \texttt{\{bf16\_hi, bf16\_lo\}} / \texttt{int32} / \texttt{2$\times$int16} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{雙虛擬通道隔離與抗偏斜亂序聚合表（ST-OAT）}
+\label{sec:stoat}
+圖~\ref{fig:microarch_zh} 繪示單一 CollSwitch-RV 交換器瓦片之完整微架構。五個輸入埠（\texttt{input\_port\_vc}）各自配置兩組獨立的 4 深度同步先進先出佇列（FIFO）：\texttt{VC0} 專責緩衝單播 P2P 流量並直接連通非阻塞式 $6\times 5$ 信用制縱橫交換矩陣（\texttt{switch\_crossbar}），\texttt{VC1} 則獨立承載集體約化與多播流量。
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{../figures/fig2_collswitch_microarch.pdf}
+\caption{CollSwitch-RV 交換器瓦片微架構方塊圖，包含嚴格隔離的 VC0 單播旁路匯流排、8 槽位關聯式 ST-OAT 聚合表、具備單次最終 RNE 正規化之共享雙通道 48 位元 DA-WFA MP-RE、具無損多播分叉之 $6\times 5$ 縱橫交換矩陣，以及分離控制面嵌入式 RV32I FMC。}
+\label{fig:microarch_zh}
+\end{figure*}
+
+不同於傳統循序阻塞式交換器會於 VC1 前端苦等落後埠，CollSwitch-RV 透過輪詢仲裁器將 VC1 集體請求送入 \textbf{8 槽位關聯式 ST-OAT}（\texttt{st\_oat}）。每個槽位 $s \in \{0,\dots,7\}$ 記錄索引鍵 $(\texttt{coll\_grp}, \texttt{tag\_id})$、運算模式 \texttt{red\_op}、5 位元抵達遮罩 \texttt{arrived\_mask} 以及兩組 48 位元 DA-WFA 狀態：
+\begin{enumerate}
+    \item \textbf{關聯命中（Hit）：}將輸入操作數送入共享 MP-RE ALU 進行無捨入累加，更新 $\texttt{arrived\_mask}[s] \leftarrow \texttt{arrived\_mask}[s] \lor (1 \ll p_{\text{src}})$，並\emph{於同週期彈出 VC1 並歸還上游鏈路信用}。
+    \item \textbf{關聯未中（Miss）：}分配空閒槽位，以輸入操作數直接初始化 DA-WFA 基準指數與定點值，同樣於 1 週期內釋放 VC1。
+    \item \textbf{完成發射與無損多播分叉：}當 $(\texttt{arrived\_mask}[s] \land \texttt{expected\_mask}) == \texttt{expected\_mask}$ 時，槽位進入 \texttt{ready\_emit} 狀態，於次週期觸發單次最終正規化器，將完成之結果微片推入 4 深度集體輸出佇列並立即釋放槽位。於 $6\times 5$ 縱橫矩陣中，多播結果會同時分叉至所有具可用信用之目標埠，並以 \texttt{pending\_mask} 追蹤暫時受背壓之埠，確保無死鎖、零遺失廣播。
+\end{enumerate}
+
+根據排隊理論之 Little 定律，在平均偏斜等待時間 $\mathbb{E}[T_{\text{skew}}]$ 與發射延遲 $T_{\text{emit}}=2$ 週期下，欲維持滿線速（$\lambda=1.0$ 標籤／週期）所需之最小 ST-OAT 槽位深度滿足：
+\begin{equation}
+\label{eq:littles_zh}
+S \;\ge\; \left\lceil \lambda \cdot \left(\mathbb{E}[T_{\text{skew}}] + T_{\text{emit}}\right) \right\rceil.
+\end{equation}
+對於典型 UCIe 晶片間偏斜（$\Delta_{\text{skew}} \le 8$--$12$ 週期），式~\eqref{eq:littles_zh} 預測 $S=8$ 為吞吐量與面積之柏拉圖拐點，將於第~\ref{sec:eval_hol} 節獲得實驗證實。
+
+\subsection{具動態基準寬定點累加器（DA-WFA）之共享 MP-RE}
+\label{sec:dawfa}
+為使亂序摺疊之 BF16 約化保持 100\% 位元決定性，同時避免 Kulisch 超級累加器過高的正反器成本，共享雙通道 \texttt{mpre\_alu} 為每條 BF16 通道設計了 \textbf{48 位元動態基準寬定點累加器（DA-WFA）}。
+
+任何非零 BF16 數值 $x = (-1)^s \cdot (1.f) \cdot 2^{E-127}$ 具 8 位元有效數字 $M = \{1, f_6\dots f_0\} \in [128, 255]$。我們將其展開為以 $E_a = E$ 為基準之 48 位元二補數定點整數（Q8.39 格式）：
+\begin{equation}
+\label{eq:dawfa_map_zh}
+A_x = (-1)^s \cdot \left(M \cdot 2^{32}\right) \in \mathbb{Z}_{[-2^{47}, 2^{47}-1]}, \quad x = A_x \cdot 2^{E_a - 127 - 39}.
+\end{equation}
+該格式於隱含位元 1（位元 39）上方保留 \textbf{8 位元符號保護位元}（$[47{:}40]$，最多可累加 128 個參與者絕不溢位），並於尾數下方保留 \textbf{32 位元小數對齊位元}（$[31{:}0]$）。每次中間抵達僅執行純整數對齊加法，\emph{完全省略前導零計數、正規化移位與中間捨入}：
+\begin{equation}
+\label{eq:dawfa_upd_zh}
+E' = \max(E_a, E_b), \quad
+A' = \begin{cases}
+A_a + \left(A_b \gg_{\text{arith}} \min(E_a - E_b, 40)\right), & E_a \ge E_b, \\
+\left(A_a \gg_{\text{arith}} \min(E_b - E_a, 40)\right) + A_b, & E_b > E_a.
+\end{cases}
+\end{equation}
+直到最終參與者抵達後，\texttt{dawfa\_to\_bf16} 才執行唯一一次 48 位元 LZC、左移正規化與嚴格 IEEE-754 RNE 捨入。
+
+\begin{theorem}[DA-WFA 之位元精確排列不變性]
+\label{thm:order_zh}
+令 $\mathcal{X} = \{x_1, \dots, x_k\}$ 為任意 $k \le 128$ 個有限正規 BF16 操作數集合，且其指數跨度滿足 $\Delta E = \max_i E_i - \min_i E_i \le 32$。則依式~\eqref{eq:dawfa_upd_zh} 摺疊 $\mathcal{X}$ 所得之最終累加狀態 $(E^*, A^*)$ 與輸出 BF16 結果在全部 $k!$ 種抵達排列順序下完全位元一致，並精確等於單次捨入之理論值 $\mathrm{RNE}_{\text{BF16}}\!\left(\sum_{i=1}^k x_i\right)$。
+\end{theorem}
+
+\begin{proof}
+設 $E^* = \max_i E_i$。因各操作數之最低非零有效位元初始位於第 32 位元且滿足 $0 \le E^* - E_i \le 32$，向 $E^*$ 對齊右移後最低位元仍位於 $32 - (E^* - E_i) \ge 0$，故中間移位絕不遺失任何非零位元；且 $|A^*| < 128 \cdot 2^{40} = 2^{47}$ 保證二補數不溢位。基於整數加法之嚴格交換律與結合律，最終 $A^*$ 與單次 RNE 輸出必然於所有 $k!$ 排列下完全位元相同。
+\end{proof}
+
+$\Delta E \le 32$ 涵蓋 $2^{32} \approx 4.29 \times 10^9$（9.6 個數量級）之動態範圍，遠超實際 LLM 梯度與活化張量分佈；同一 48 位元整數資料路徑亦直接複用於 \texttt{INT32} 加法、\texttt{2$\times$INT16} SIMD 加法與有號 \texttt{INT32\_MAX}，並由五個交換埠共享，大幅節省硬體面積與功耗。
+
+\subsection{分離控制面：嵌入式 RV32I 織網管理核心（FMC）}
+\label{sec:rv32i}
+為將複雜的群組編排與容錯管理從週期關鍵之交換路徑剝離，CollSwitch-RV 內建精簡型可合成四階段多週期 \textbf{RV32I 織網管理核心}（\texttt{rv32i\_fmc}），完整實作 RISC-V 基礎整數指令集~\cite{waterman2019riscv}，搭配 64$\times$32 位元指令記憶體、32$\times$32 位元資料暫存區及映射於 \texttt{0x4000\_0000} 之 MMIO 匯流排（表~\ref{tab:mmio_zh}）。韌體可即時讀取遙測計數器、動態重新切分多租戶集體群組表（CGT），並於偵測到 UCIe 鏈路異常時寫入 \texttt{FAULT\_MASK}，由 \texttt{cgt\_regs} 自動以 $\neg\texttt{fault\_mask}$ 遮蔽預期與廣播遮罩，使健康 GPU 無縫持續運算而不發生死鎖。
+
+\begin{table}[t]
+\centering
+\caption{RV32I 織網管理核心 MMIO 暫存器映射表（基底 \texttt{0x4000\_0000}）}
+\label{tab:mmio_zh}
+\renewcommand{\arraystretch}{1.10}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{位址偏移} & \textbf{暫存器} & \textbf{權限} & \textbf{欄位與功能} \\
+\midrule
+\texttt{0x00--0x1C} & \texttt{CGT[0..7]}  & R/W & \texttt{[4:0]} 預期, \texttt{[9:5]} 廣播, \texttt{[11:10]} 類型, \texttt{[12]} 致能 \\
+\texttt{0x20}       & \texttt{FAULT\_MASK}& R/W & \texttt{[4:0]} 各埠 D2D 鏈路故障隔離遮罩 \\
+\texttt{0x24}       & \texttt{CTRL\_REG}  & R/W & 全域交換器致能與仲裁控制 \\
+\texttt{0x40}       & \texttt{STAT\_UNI}  & RO  & VC0 單播 P2P 轉發微片總數 \\
+\texttt{0x44}       & \texttt{STAT\_COLL} & RO  & 完成之集體約化總次數 \\
+\texttt{0x48}       & \texttt{STAT\_STALL}& RO  & ST-OAT 滿載停頓週期數 \\
+\texttt{0x4C}       & \texttt{STAT\_PEAK} & RO  & ST-OAT 歷史最高槽位佔用數 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{驗證環境與實驗方法}
+\label{sec:method}
+% ============================================================================
+本研究所有模擬、驗證、合成、實體佈局繞線、統計繪圖與論文編譯皆嚴格於開源軟體與 Docker 容器中執行，確保高度可重現性：
+\begin{itemize}
+    \item \textbf{RTL 與韌體功能驗證（\texttt{collswitch-sim}）：}透過 Verilator~5.032 對三組頂層設計執行嚴格零閂鎖（Zero-Latch）靜態檢查，並以 Icarus Verilog 自檢測試平台（\texttt{tb\_collswitch\_rv.v}）驗證六大情境：(1) 5 埠並行 VC0 單播切換；(2) \texttt{INT32}、\texttt{2$\times$INT16} 與 \texttt{INT32\_MAX} 4-GPU 約化；(3) $8192\times$ 災難性抵銷 BF16 向量（$+1024 + 0.125 - 1024 + 0.25 = 0.375$）於全部 24/24（$4!$）種偏斜抵達排列下之位元精確性；(4) 16 週期落後者偏斜下 24 筆串流 VC0 單播之零 HoL 阻塞；(5) 多租戶 $\text{TP}=2 + \text{TP}=2$ 交錯群組隔離；(6) 實際載入並執行 9 道組譯 RV32I 機器碼韌體以動態編程 \texttt{CGT[6]}、讀取遙測並隔離故障第 3 埠。全部六項測試皆以 0 錯誤通過，RV32I 動態重組僅耗時 \textbf{37 個時脈週期}。
+    \item \textbf{蒙地卡羅數值黃金模型：}以位元精確 Python 模型對照 FP64 精確總和，針對 $N \in \{4, 8, 16\}$ 進行 2{,}000 次隨機實驗 $\times$ 12 種排列，涵蓋常態梯度（$\mathcal{N}(0,1)$）、重尾離群值（Heavy-Tail Outliers）與極端抵銷壓力（Cancellation Stress）。
+    \item \textbf{無損多小晶片織網模擬器：}建立週期精確離散事件模擬器評估 8-GPU（2 葉 1 脊）與 16-GPU（4 葉 1 脊）封裝織網（$L_{\text{D2D}}=6$ 週期、偏斜 $\Delta_{\text{skew}} \in [0,16]$ 週期、無遺失信用背壓），公平比較 \texttt{Baseline-VC}（Ring）、\texttt{InOrder-Coll}（於 $\Delta_{\text{skew}}=0$ 與本文完全齊平之循序樹交換器）與 \texttt{CollSwitch-RV}。
+    \item \textbf{ASAP7 7\,nm 實體設計流程（\texttt{openroad/orfs}）：}將 \texttt{Baseline-VC}、\texttt{CollSwitch-RV} 與對照基準 \texttt{PerPort-FP32}（每埠配置獨立雙通道 IEEE-754 FP32 約化器與跨埠 FP32 樹）全數送入 Yosys 閘級合成、OpenROAD 平面規劃、電源網格、全域與詳細佈局、CTS、TritonRoute 詳細繞線（M2--M7）、RCX 寄生萃取、最終邏輯等價驗證（LEC）與 OpenSTA 繞線後時序功耗簽核（ASAP7 7\,nm FinFET~\cite{clark2016asap7,ajayi2019openroad}，1.0\,GHz 時脈約束）。
+\end{itemize}
+
+% ============================================================================
+\section{實驗結果與分析}
+\label{sec:eval}
+% ============================================================================
+\subsection{數值決定性與精確度評估}
+\label{sec:eval_num}
+表~\ref{tab:numerical_zh} 與圖~\ref{fig:numerical_zh} 比較不同累加機制相對於 FP64 精確總和之排列非決定性與相對誤差。在常態梯度（$N=16$）下，傳統循序 BF16 有高達 \textbf{99.85\%} 的約化結果會因抵達順序不同而發散（平均相對誤差 $2.29\times 10^{-2}$）；在極端抵銷壓力下，循序 BF16 達 \textbf{100.00\%} 非決定性（誤差達 $2.12\times$），連循序 \textbf{IEEE-754 FP32} 亦出現 \textbf{9.75\%} 的排列發散！反觀 CollSwitch-RV 之 48 位元 DA-WFA 於所有分佈與節點數下皆維持 \textbf{0.00\% 非決定性}，平均相對誤差精準貼合單次 BF16 捨入理論下界（$1.07\times 10^{-3}$--$1.42\times 10^{-3}$，較循序 BF16 降低 \textbf{16.7$\times$--1560$\times$}）。
+
+\begin{table}[t]
+\centering
+\caption{蒙地卡羅排列不變性與相對誤差分析（2{,}000 次實驗 $\times$ 12 種排列）}
+\label{tab:numerical_zh}
+\renewcommand{\arraystretch}{1.10}
+\begin{tabular}{@{}lcrrrrr@{}}
+\toprule
+\multirow{2}{*}{\textbf{張量分佈情境}} & \multirow{2}{*}{$N$} & \multicolumn{3}{c}{\textbf{非決定性比例 (\%)}} & \multicolumn{2}{c}{\textbf{平均相對誤差}} \\
+\cmidrule(lr){3-5} \cmidrule(lr){6-7}
+ & & BF16 & FP32 & \textbf{DA-WFA} & BF16 & \textbf{DA-WFA} \\
+\midrule
+\multirow{3}{*}{常態梯度} & 4  & 74.85 & 0.00 & \textbf{0.00} & $6.39\text{e-}3$ & $\mathbf{1.23\text{e-}3}$ \\
+                          & 8  & 97.90 & 0.00 & \textbf{0.00} & $1.20\text{e-}2$ & $\mathbf{1.35\text{e-}3}$ \\
+                          & 16 & 99.85 & 0.00 & \textbf{0.00} & $2.29\text{e-}2$ & $\mathbf{1.38\text{e-}3}$ \\
+\midrule
+\multirow{3}{*}{重尾離群} & 4  & 26.70 & 0.00 & \textbf{0.00} & $5.30\text{e-}3$ & $\mathbf{1.38\text{e-}3}$ \\
+                          & 8  & 48.40 & 0.00 & \textbf{0.00} & $5.62\text{e-}3$ & $\mathbf{1.42\text{e-}3}$ \\
+                          & 16 & 66.15 & 0.00 & \textbf{0.00} & $1.05\text{e-}2$ & $\mathbf{1.42\text{e-}3}$ \\
+\midrule
+\multirow{3}{*}{抵銷壓力} & 4  & 100.0 & 2.95 & \textbf{0.00} & $9.92\text{e-}1$ & $\mathbf{1.07\text{e-}3}$ \\
+                          & 8  & 100.0 & 7.35 & \textbf{0.00} & $1.07\text{e+}0$ & $\mathbf{1.33\text{e-}3}$ \\
+                          & 16 & 100.0 & 9.75 & \textbf{0.00} & $2.12\text{e+}0$ & $\mathbf{1.36\text{e-}3}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig3_numerical_determinism.pdf}
+\caption{DA-WFA 與循序 BF16／FP32 之數值比較：(a) $N=16$ 下因到達順序引起之發散比例；(b) 重尾離群情境（$N=8$）下相對誤差之累積分佈函數（CDF）。}
+\label{fig:numerical_zh}
+\end{figure}
+
+\subsection{多小晶片 AllReduce 擴展性與 D2D 偏斜容忍度}
+\label{sec:eval_allreduce}
+圖~\ref{fig:allreduce_zh}(a) 呈現 8 週期 D2D 偏斜下 4\,KB 至 4\,MB 訊息之階層式 \texttt{AllReduce} 加速倍率。在 16-GPU 組態中，CollSwitch-RV 較 Ring \texttt{AllReduce}（\texttt{Baseline-VC}）加速 \textbf{1.87$\times$--2.02$\times$}（大封包收斂至理論頻寬極限 $2(N-1)/N = 1.875\times$，小封包因免除 30 步環狀跳躍而突破 $2.0\times$）；8-GPU 亦達 \textbf{1.75$\times$--1.79$\times$} 加速，同時於全尺度皆領先 \texttt{InOrder-Coll} 達 \textbf{1.39$\times$--1.40$\times$}。
+
+圖~\ref{fig:allreduce_zh}(b) 進一步掃描 $\Delta_{\text{skew}} \in [0,16]$ 週期之敏感度。當 $\Delta_{\text{skew}} \le 4$ 時，\texttt{InOrder-Coll} 與 \texttt{CollSwitch-RV} 皆可透過 4 深度輸入 VC 吸收輕微抖動並保持 $1.00\times$ 齊平（$16.4\text{k}$ 週期）；惟一旦偏斜超過 VC 深度（$\Delta_{\text{skew}} \ge 6$），\texttt{InOrder-Coll} 完成時間迅速惡化至 $27.1\text{k}$ 週期，而 \texttt{CollSwitch-RV} 憑藉 8 槽位 ST-OAT 維持滿線速至 $\Delta_{\text{skew}} = 12$ 週期（較 \texttt{InOrder-Coll} 快 \textbf{1.58$\times$}、較 Ring 快 \textbf{1.87$\times$}）。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig4_allreduce_and_skew.pdf}
+\caption{多小晶片 \texttt{AllReduce} 效能評估：(a) 4\,KB--4\,MB 訊息尺度下相較 Ring 與循序樹之加速比；(b) 16-GPU 64\,KB 約化於 $0$--$16$ 週期 D2D 偏斜下之完成時間變化。}
+\label{fig:allreduce_zh}
+\end{figure}
+
+\subsection{混合流量 HoL 隔離與 ST-OAT 槽位探索}
+\label{sec:eval_hol}
+圖~\ref{fig:hol_dse_zh}(a) 評估單播 P2P 與 12 週期偏斜集體流量並行之無損尾端延遲。\texttt{SharedVC-InOrder} 因嚴重的 HoL 阻塞在負載 $0.32$ 即飽和（負載 $0.45$ 時 P99 高達 2{,}250 週期）；\texttt{DualVC-InOrder} 雖將飽和點移至 $0.48$，但循序停頓與序列廣播爭奪輸出埠仍使 P99 於負載 $0.45$ 飆升至 102 週期。反觀 \textbf{CollSwitch-RV 於負載 $0.45$ 仍維持僅 6.0 週期之 P99 延遲（較 \texttt{DualVC-InOrder} 降低 17$\times$、較 \texttt{SharedVC-InOrder} 降低 375$\times$）}，使有效飽和吞吐量提升達 \textbf{2.1$\times$}。
+
+圖~\ref{fig:hol_dse_zh}(b) 掃描 ST-OAT 槽位深度 $S \in \{1, 2, 4, 8, 16, 32\}$。於 $\Delta_{\text{skew}}=8$ 時，$S=1$ 僅能發揮 15.4\% 吞吐量，$S=4$ 提升至 58.9\%，而 \textbf{$S=8$ 一舉達 97.7\% 理想線速}（$\Delta_{\text{skew}}=4$ 時達 100.0\%）；繼續倍增至 $S=16$ 僅換取 2.3\% 邊際效益卻使聚合表正反器倍增，驗證了 $S=8$ 為最佳 VLSI 設計拐點。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig5_mixed_hol_and_oat_dse.pdf}
+\caption{(a) 混合 P2P 與偏斜集體流量下之單播 P99 尾端延遲（對數座標）；(b) 16-GPU ST-OAT 槽位深度設計空間探索，標示 $S=8$ 柏拉圖拐點。}
+\label{fig:hol_dse_zh}
+\end{figure}
+
+\subsection{ASAP7 7\,nm 繞線後 VLSI 實體設計與消融分析}
+\label{sec:eval_vlsi}
+表~\ref{tab:vlsi_ppa_zh} 彙整三組架構經由 Yosys 閘級合成、OpenROAD 佈局、CTS、TritonRoute 詳細繞線（M2--M7）、RCX 寄生萃取與 OpenSTA 簽核後之實際 7\,nm 矽晶片 PPA 指標，三組設計均通過最終邏輯等價驗證（\texttt{6\_final\_lec}）且無任何保持時間（Hold）違規。
+
+\begin{table}[t]
+\centering
+\caption{ASAP7 7\,nm FinFET 繞線後實體晶片 PPA 比較（OpenROAD RTL-to-GDSII）}
+\label{tab:vlsi_ppa_zh}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{繞線後實體設計指標} & \textbf{Baseline-VC} & \textbf{CollSwitch-RV} & \textbf{PerPort-FP32} \\
+\midrule
+標準元件數量（Cells）     & \baseCells       & \textbf{\csCells}    & \fpCells \\
+標準元件面積（$\mu\text{m}^2$） & \baseStdArea & \textbf{\csStdArea} & \fpStdArea \\
+晶粒面積（$\mu\text{m}^2$） & \baseDieArea   & \textbf{\csDieArea}  & \fpDieArea \\
+晶粒尺寸（$\mu\text{m}$）   & $\baseDieDim$  & $\mathbf{\csDieDim}$ & $\fpDieDim$ \\
+核心面積利用率（\%）       & \baseUtil       & \textbf{\csUtil}     & \fpUtil \\
+繞線後最高頻率 $F_{\max}$（GHz） & \baseFmax  & \textbf{\csFmax}    & \fpFmax \\
+繞線後總功耗（mW）         & \basePower      & \textbf{\csPower}    & \fpPower \\
+詳細繞線總長度（mm）       & \baseWL         & \textbf{\csWL}       & \fpWL \\
+亂序 BF16 位元決定性       & 不適用          & \textbf{是（0.0\%）} & 否（9.8\%） \\
+嵌入式 RISC-V 動態控制     & 無              & \textbf{有（RV32I）} & 無 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+圖~\ref{fig:vlsi_ppa_zh}(a) 對比三組繞線後晶片之面積、總功耗與繞線長度，圖~\ref{fig:vlsi_ppa_zh}(b) 則拆解 CollSwitch-RV 各子模組之標準元件面積佔比。關鍵實體設計發現包括：
+\begin{enumerate}
+    \item \textbf{單次 DA-WFA 之時序收斂優勢：}因免除中間週期的 LZC、正規化與捨入迴路並共享單一管線化 MP-RE，CollSwitch-RV 達成 \textbf{\csFmax\,GHz} 繞線後頻率，較每埠獨立 FP32 樹（\fpFmax\,GHz）高出 \textbf{\csFmaxRatioVsFP$\times$}。
+    \item \textbf{精簡控制面成本：}嵌入式 \texttt{RV32I\_FMC} 與 \texttt{CGT\_Regs} 僅佔整體晶粒面積極小比例，卻賦予交換器 37 週期內零氣泡多租戶切分與 D2D 鏈路故障繞道能力。
+    \item \textbf{高能效交換：}於 \csFmax\,GHz 滿載 5 埠雙向運行時，總功耗為 \csPower\,mW，換算每跳資料交換能耗僅 \textbf{\csEnergyPerByte\,pJ/B}。
+\end{enumerate}
+
+圖~\ref{fig:layouts_zh} 展示直接從 OpenROAD 最終繞線後資料庫（\texttt{6\_final.odb}）渲染輸出之高解析度實體晶粒佈局圖，完整呈現 M2--M7 金屬繞線層、標準元件密度配置以及時脈樹分佈。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig6_vlsi_ppa_comparison.pdf}
+\caption{ASAP7 7\,nm 繞線後 VLSI 評估：(a) 三組架構之面積、功耗與繞線長度消融比較；(b) \texttt{CollSwitch-RV} 各子模組標準元件面積拆解。}
+\label{fig:vlsi_ppa_zh}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{../figures/fig7_physical_layouts.png}
+\caption{直接由 OpenROAD \texttt{6\_final.odb} 輸出之 ASAP7 7\,nm 實際繞線後實體佈局圖：(a) \texttt{CollSwitch-RV} 完整 M2--M7 金屬繞線；(b) \texttt{CollSwitch-RV} 標準元件佈局與 CTS 時脈樹；(c) \texttt{PerPort-FP32} 對照架構繞線結果。}
+\label{fig:layouts_zh}
+\end{figure}
+
+% ============================================================================
+\section{討論與未來工作}
+\label{sec:discussion}
+% ============================================================================
+\textbf{擴展至多 Tbps 寬鏈路封裝：}本實作以 64 位元微片（32 位元資料 $= 2\times$BF16）驗證完整開源 PnR 流程。應用於 256 或 512 位元量產級 UCIe／NVLink 交換晶片時，可並聯 8--16 組 DA-WFA 資料切片並共用單一 ST-OAT 標籤 CAM、CGT 與 RV32I 核心，進一步將控制面面積開銷攤薄至 2\% 以下。
+
+\textbf{SRAM 巨集替換與更深管線化：}因開源 ASAP7 預設不含商用雙埠 SRAM 編譯器，本研究將 ST-OAT 暫存陣列與 RV32I 記憶體以標準元件正反器合成。若於商用製程替換為編譯式 7\,nm SRAM 巨集，預期可再降低 35\%--45\% 循序面積與時脈樹功耗；此外於 ST-OAT 關聯查表與 MP-RE 加法間插入一級管線暫存器，亦可進一步將 $F_{\max}$ 推進至 1.2\,GHz 以上。
+
+% ============================================================================
+\section{結論}
+\label{sec:conclusion}
+% ============================================================================
+本文提出純數位標準元件架構之 \textbf{CollSwitch-RV}，以解決多 GPU 小晶片擴展織網中之 D2D 偏斜阻塞、亂序浮點非決定性與控制面僵化問題。透過結合雙 VC 信用隔離與 8 槽位 ST-OAT、採用 48 位元 DA-WFA 與單次最終 IEEE-754 RNE 之共享混合精度 MP-RE，以及分離控制面嵌入式 RV32I 織網管理核心，CollSwitch-RV 在全開源 Docker 驗證與 ASAP7 7\,nm 完整實體佈局繞線下，實現 0.00\% BF16 排列發散率、最高 2.02$\times$ 之 16-GPU \texttt{AllReduce} 加速、1.58$\times$ 抗偏斜加速、17$\times$ 尾端延遲降低，以及較每埠獨立 FP32 約化架構高 \csFmaxRatioVsFP$\times$ 之繞線後操作頻率，為未來開放式多小晶片 AI 互連晶片提供了兼具數值嚴謹性與實體可實現性的完整參考範本。
+
+\bibliographystyle{IEEEtran}
+\bibliography{../references}
+
+\end{document}

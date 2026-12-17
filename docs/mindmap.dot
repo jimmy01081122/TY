@@ -1,0 +1,75 @@
+digraph CollSwitchRV_MindMap {
+  graph [
+    layout=twopi,
+    ranksep=2.2,
+    overlap=false,
+    splines=true,
+    bgcolor="white",
+    fontname="DejaVu Sans",
+    pad="0.4"
+  ];
+  node [
+    shape=box,
+    style="rounded,filled",
+    fontname="DejaVu Sans",
+    fontsize=11,
+    margin="0.16,0.10",
+    penwidth=1.5
+  ];
+  edge [color="#64748B", penwidth=1.4];
+
+  ROOT [
+    label="CollSwitch-RV\nRISC-V Managed Skew-Tolerant\nIn-Network Collective Switch\n(Multi-GPU Chiplet Fabric)",
+    shape=ellipse,
+    fillcolor="#1E3A8A",
+    fontcolor="white",
+    fontsize=13,
+    penwidth=2.5
+  ];
+
+  // Level 1 Branches
+  PROB [label="1. Problem & Gaps\n(Zero CIM/PIM)", fillcolor="#FEE2E2", color="#B91C1C", fontsize=12];
+  ARCH [label="2. CollSwitch-RV\nMicroarchitecture", fillcolor="#DBEAFE", color="#1D4ED8", fontsize=12];
+  VERIF [label="3. Verification &\nFabric Simulation", fillcolor="#DCFCE7", color="#15803D", fontsize=12];
+  VLSI [label="4. Open-Source VLSI\nPnR Flow (Docker)", fillcolor="#FEF3C7", color="#B45309", fontsize=12];
+  PAPER [label="5. IEEE Paper\nDeliverables", fillcolor="#F3E8FF", color="#7E22CE", fontsize=12];
+
+  ROOT -> PROB;
+  ROOT -> ARCH;
+  ROOT -> VERIF;
+  ROOT -> VLSI;
+  ROOT -> PAPER;
+
+  // Level 2 — Problem
+  P1 [label="LLM Scale-Up Wall\n(AllReduce / TP=2,4,8)", fillcolor="#FFF1F2", color="#E11D48"];
+  P2 [label="Chiplet D2D Skew\n(UCIe Latency Jitter\n& HoL Blocking)", fillcolor="#FFF1F2", color="#E11D48"];
+  P3 [label="FP Non-Associativity\n(OoO Arrival Breaks\nBit-Exactness)", fillcolor="#FFF1F2", color="#E11D48"];
+  P4 [label="Per-Port FP32\nArea & Routing Explosion", fillcolor="#FFF1F2", color="#E11D48"];
+  PROB -> P1; PROB -> P2; PROB -> P3; PROB -> P4;
+
+  // Level 2 — Architecture
+  A1 [label="Split Control Plane\nRV32I FMC + MMIO CGT\n(Dynamic Groups & Faults)", fillcolor="#EFF6FF", color="#2563EB"];
+  A2 [label="5-Port 2-VC Credit Switch\nVC0 Unicast Isolation\nVC1 Collective/Multicast", fillcolor="#EFF6FF", color="#2563EB"];
+  A3 [label="8-Slot ST-OAT Table\nAssociative OoO Folding\n1-Cycle VC Release", fillcolor="#EFF6FF", color="#2563EB"];
+  A4 [label="Shared 2-Lane MP-RE\n48-bit DA-WFA Accumulator\nSingle-Shot LZC + RNE\nBF16 / INT32 / 2xINT16", fillcolor="#EFF6FF", color="#2563EB"];
+  ARCH -> A1; ARCH -> A2; ARCH -> A3; ARCH -> A4;
+
+  // Level 2 — Verification & Sim
+  V1 [label="Verilator + Icarus RTL TB\n& RV32I Firmware Tests", fillcolor="#F0FDF4", color="#16A34A"];
+  V2 [label="N! Permutation Proof\nvs. FP32 Golden Model", fillcolor="#F0FDF4", color="#16A34A"];
+  V3 [label="8/16-GPU Chiplet Sim\nAllReduce + Mixed P2P\nSkew 0..16 Cycles", fillcolor="#F0FDF4", color="#16A34A"];
+  VERIF -> V1; VERIF -> V2; VERIF -> V3;
+
+  // Level 2 — VLSI PnR
+  D1 [label="Yosys Gate-Level\nSynthesis (ASAP7 7nm)", fillcolor="#FFFBEB", color="#D97706"];
+  D2 [label="OpenROAD Floorplan,\nPlacement, CTS, Routing", fillcolor="#FFFBEB", color="#D97706"];
+  D3 [label="3-Way PPA Ablation\nBaseline vs CollSwitch-RV\nvs PerPort-FP32", fillcolor="#FFFBEB", color="#D97706"];
+  D4 [label="Post-Route STA/Power\n& KLayout Die Shots", fillcolor="#FFFBEB", color="#D97706"];
+  VLSI -> D1; VLSI -> D2; VLSI -> D3; VLSI -> D4;
+
+  // Level 2 — Paper
+  W1 [label="IEEE Double-Column\nEN & ZH PDFs (XeLaTeX)", fillcolor="#FAF5FF", color="#9333EA"];
+  W2 [label="Block Diagrams,\nCharts & Die Layouts", fillcolor="#FAF5FF", color="#9333EA"];
+  W3 [label="Verified IEEE/ACM\nBibTeX Citations", fillcolor="#FAF5FF", color="#9333EA"];
+  PAPER -> W1; PAPER -> W2; PAPER -> W3;
+}

@@ -1,0 +1,364 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!65!black,
+  citecolor=green!50!black,
+  urlcolor=blue!65!black
+}
+
+\newtheorem{theorem}{Theorem}
+
+% Include auto-extracted OpenROAD ASAP7 7nm post-route silicon metrics
+\input{../vlsi_metrics.tex}
+
+\begin{document}
+
+\title{CollSwitch-RV: A RISC-V-Managed, Skew-Tolerant Deterministic In-Network Collective Switch Architecture for Multi-GPU Chiplet Fabrics}
+
+\author{
+\IEEEauthorblockN{VLSI \& Computer Architecture Research Group}
+\IEEEauthorblockA{Open-Source Silicon Systems Initiative\\
+Repository: \texttt{github.com/jimmy01081122/TY}}
+}
+
+\maketitle
+
+\begin{abstract}
+Scaling distributed large language model (LLM) training and tensor-parallel inference across multi-GPU chiplet packages is increasingly bottlenecked by collective communication primitives such as \texttt{AllReduce} and \texttt{ReduceScatter}. While switch-centric in-network reduction fabrics (e.g., NVSwitch with NVLink SHARP) halve bisection traffic relative to ring collectives, disaggregating GPUs and switches into multi-chiplet modules connected over heterogeneous die-to-die (D2D) links introduces three coupled architectural and VLSI challenges: (1) inter-die latency jitter and straggler skew stall conventional in-order reduction routers and induce severe head-of-line (HoL) blocking on concurrent peer-to-peer (P2P) traffic; (2) out-of-order operand folding breaks floating-point (BF16/FP32) associativity, causing non-deterministic gradient divergence across arrival permutations; and (3) replicating full IEEE-754 FP32 reduction pipelines across every switch port inflates silicon area, wirelength, and critical-path delay. To solve these challenges using purely digital VLSI circuits (strictly without CIM/PIM), we present \textbf{CollSwitch-RV}, an open-source, RISC-V-managed in-network collective switch microarchitecture. CollSwitch-RV combines a dual-virtual-channel credit switch with an 8-slot \emph{Skew-Tolerant Out-of-Order Aggregation Table (ST-OAT)} that releases input VCs in a single cycle, a shared 2-lane \emph{Mixed-Precision Reduction Engine (MP-RE)} employing a 48-bit \emph{Dynamic-Anchor Wide Fixed-Point Accumulator (DA-WFA)} with single-shot final IEEE-754 round-to-nearest-even (RNE) normalization, and a split-plane embedded \emph{RV32I Fabric Management Core (FMC)} for zero-bubble dynamic tenant partitioning and link-fault isolation. Verified via cycle-accurate RTL simulation, Monte Carlo numerical analysis, and full containerized OpenROAD RTL-to-GDSII physical implementation in ASAP7 7\,nm FinFET, CollSwitch-RV achieves \textbf{0.00\%} permutation non-determinism (vs.\ up to 100\% for sequential BF16 and 9.75\% for FP32 under cancellation), \textbf{1.87$\times$--2.02$\times$} faster 16-GPU \texttt{AllReduce} than Ring collectives, \textbf{1.58$\times$} speedup over blocking in-order reduction switches under 12-cycle D2D skew, \textbf{17$\times$} lower unicast P99 tail latency under mixed traffic, and \textbf{\csFmaxRatioVsFP$\times$} higher post-route $F_{\max}$ at \textbf{\csStdArea\,$\mu$m$^2$} standard-cell area in 7\,nm silicon.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Multi-GPU switch, in-network collective reduction, chiplet interconnect, Network-on-Chip (NoC), RISC-V, deterministic floating-point arithmetic, BF16, ASAP7, OpenROAD, VLSI physical design.
+\end{IEEEkeywords}
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+% ============================================================================
+Modern generative artificial intelligence (AI) workloads, particularly multi-billion-parameter large language models (LLMs), have pushed scale-up interconnect requirements beyond the electrical limits of monolithic dies and conventional point-to-point PCIe topologies~\cite{foley2017nvlink,ishii2018nvswitch}. Under tensor parallelism (TP) and distributed data parallelism, synchronous collective primitives---chiefly \texttt{AllReduce}, \texttt{ReduceScatter}, and \texttt{Broadcast}---account for 25\%--50\% of end-to-end iteration latency. Industry scale-up fabrics such as NVIDIA NVSwitch with NVLink SHARP~\cite{ishii2018nvswitch,graham2016sharp,graham2020sharpv2} address this bottleneck by embedding reduction arithmetic directly inside switch silicon, cutting per-GPU link traffic nearly in half compared to ring algorithms. Concurrently, reticle-limit scaling has accelerated the industry transition toward multi-chiplet packages interconnected via die-to-die (D2D) standards such as Universal Chiplet Interconnect Express (UCIe)~\cite{dassharma2022ucie_tcpmt,dassharma2023ucie}.
+
+However, deploying in-network collective reduction inside a \emph{disaggregated multi-chiplet} scale-up switch exposes four fundamental architectural and physical-VLSI tensions that remain unresolved in open-source hardware literature:
+\begin{enumerate}
+    \item \textbf{D2D Arrival Skew and Head-of-Line (HoL) Blocking:} Unlike uniform on-die meshes, multi-chiplet fabrics combine low-latency intra-die links with higher-latency, jitter-prone inter-die UCIe links (subject to link-layer CRC replay and phase skew)~\cite{yin2018modular,dassharma2023ucie}. Conventional blocking in-order reduction switches stall input virtual channels (VCs) while waiting for straggler chiplet operands, causing multi-stream collective throughput collapse and severe HoL blocking on concurrent peer-to-peer (P2P) unicast GPU traffic.
+    \item \textbf{Floating-Point Non-Associativity under Out-of-Order Folding:} Permitting out-of-order operand aggregation to hide D2D skew creates a subtle numerical hazard: IEEE-754 floating-point addition is non-associative, $\mathrm{fl}(\mathrm{fl}(a+b)+c) \neq \mathrm{fl}(a+\mathrm{fl}(b+c))$~\cite{demmel2013reproducible}. In BFLOAT16 (BF16)~\cite{kalamkar2019bfloat16}—the dominant precision for LLM training and activation synchronization—arriving packets folded in jitter-dependent order produce non-deterministic bit patterns in up to 99.85\%--100\% of 16-GPU reductions, undermining reproducible training and deterministic debugging.
+    \item \textbf{VLSI Area, Power, and Timing Overhead of Per-Port FP32 Units:} Replicating full IEEE-754 FP32 align--add--normalize--round reduction pipelines across every switch port or crossbar tree stage incurs prohibitive combinational delay, routing congestion, and power dissipation in high-radix switch ASICs.
+    \item \textbf{Static Collective Topologies vs.\ Multi-Tenant Reconfigurability:} Scale-up AI packages routinely partition GPUs into dynamic concurrent tenant groups (e.g., $\text{TP}=2$, $\text{TP}=4$, $\text{TP}=8$) and require rapid isolation of degraded D2D lanes without injecting software overhead into the cycle-critical switching datapath.
+\end{enumerate}
+
+To resolve all four challenges in a unified, purely digital VLSI design (explicitly excluding compute-in-memory [CIM] and processing-in-memory [PIM] circuits to maintain standard-cell CMOS manufacturability), this paper proposes \textbf{CollSwitch-RV}: a RISC-V-managed, skew-tolerant, bit-exact deterministic in-network collective switch microarchitecture implemented and evaluated from synthesizable RTL through post-route 7\,nm FinFET physical layout. Specifically, this work makes the following contributions:
+\begin{itemize}
+    \item \textbf{Skew-Tolerant Dual-VC Switch with ST-OAT:} We design a 5-port, 64-bit self-describing micro-flit credit switch featuring strict VC0 (Unicast/P2P) vs.\ VC1 (Collective/Multicast) isolation and an 8-slot associative \emph{Skew-Tolerant Out-of-Order Aggregation Table (ST-OAT)} that folds arriving collective operands and releases input VC credits in a single cycle, eliminating HoL blocking and absorbing multi-cycle D2D skew.
+    \item \textbf{Shared Deterministic DA-WFA Reduction Engine (MP-RE):} We introduce a shared 2-lane pipelined mixed-precision reduction engine built around a 48-bit \emph{Dynamic-Anchor Wide Fixed-Point Accumulator (DA-WFA)} that defers leading-zero counting (LZC), barrel normalization, and IEEE-754 round-to-nearest-even (RNE) to a single-shot final emission stage. We prove that DA-WFA guarantees \emph{100\% bit-exact permutation invariance} for up to 128 participants across a $2^{32}$ ($4.29\times 10^9$) exponent dynamic range while natively sharing its datapath for \texttt{INT32}, \texttt{2$\times$INT16}, and \texttt{INT32\_MAX}.
+    \item \textbf{Split-Plane Embedded RV32I Fabric Management Core (FMC):} We integrate a compact synthesizable multi-cycle RV32I processor coupled to memory-mapped Collective Group Tables (CGT), fault masks, and live telemetry counters, enabling autonomous firmware-driven tenant partitioning and D2D link-fault bypass in 37 clock cycles with zero datapath stalls.
+    \item \textbf{End-to-End Open-Source Verification \& 7\,nm Post-Route Silicon Evaluation:} Using a 100\% open-source, Docker-containerized EDA and simulation workflow (Verilator, Icarus Verilog, Yosys, and OpenROAD targeting ASAP7 7\,nm~\cite{clark2016asap7,ajayi2019openroad}), we verify functional correctness, prove 24/24 permutation bit-exactness in RTL, simulate 8-GPU and 16-GPU chiplet fabrics, and report complete post-route gate-level, placement, CTS, detailed routing, and static timing/power ablations against a baseline credit switch (\texttt{Baseline-VC}) and an unshared per-port FP32 reduction switch (\texttt{PerPort-FP32}).
+\end{itemize}
+
+% ============================================================================
+\section{Background and Related Work}
+\label{sec:related}
+% ============================================================================
+\subsection{In-Network Collective Reduction Switches and NoCs}
+Mellanox/NVIDIA SHArP~\cite{graham2016sharp,graham2020sharpv2} pioneered switch-resident reduction trees for HPC InfiniBand networks, later adapted into NVSwitch NVLink SHARP for tightly coupled GPU scale-up domains~\cite{foley2017nvlink,ishii2018nvswitch}. While highly effective for large-scale training, industrial NVSwitch microarchitectures remain proprietary and rely on pre-established reduction trees that lack open RTL or post-route VLSI analyses. In datacenter networking, SwitchML~\cite{sapio2021switchml} and ATP~\cite{lao2021atp} offload gradient aggregation onto programmable P4 switches; however, P4 pipeline restrictions force integer-only fixed-point quantization with host-side scaling overhead, precluding native BF16 dynamic range.
+
+In the open-source VLSI NoC domain, OpenPiton~\cite{balkind2016openpiton} established scalable tiled manycore fabrics with RISC-V cores, and FlooNoC~\cite{fischer2025floonoc} achieved multi-Tbps AXI4 wide-link efficiency ($0.15\,\text{pJ/B/hop}$). Most recently, Colagrande et al.~\cite{colagrande2025collective} extended FlooNoC with lightweight collective reduction and multicast via Direct Compute Access (DCA), demonstrating $\sim$16.9\% router area overhead. Yet existing open NoCs assume homogeneous on-die synchronization and rely on standard non-associative floating-point accumulation, leaving inter-chiplet D2D skew and out-of-order numerical determinism unaddressed.
+
+\subsection{Chiplet Interconnects and Reproducible Arithmetic}
+Package-level chiplet disaggregation standardized by UCIe~\cite{dassharma2022ucie_tcpmt,dassharma2023ucie} reduces silicon cost but introduces heterogeneous latency, routing turn constraints~\cite{yin2018modular}, and transient link-layer retries across interposer boundaries. Meanwhile, reproducible floating-point summation algorithms such as Demmel and Nguyen's error-free transformations~\cite{demmel2013reproducible} and Kulisch superaccumulators guarantee order invariance in CPUs, but full 279-bit Kulisch accumulators incur excessive flip-flop area inside multi-slot network switches. Table~\ref{tab:related} summarizes how CollSwitch-RV bridges these gaps across switch microarchitecture, chiplet skew tolerance, deterministic arithmetic, and open-source 7\,nm VLSI physical design.
+
+\begin{table*}[t]
+\centering
+\caption{Architectural Comparison of CollSwitch-RV Against Representative Collective Switches and Open-Source NoCs}
+\label{tab:related}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Architecture} & \textbf{Target Domain} & \textbf{In-Network Precision} & \textbf{OoO Skew Table} & \textbf{Bit-Exact OoO} & \textbf{Control Plane} & \textbf{Open RTL + PnR} \\
+\midrule
+NVSwitch / NVLS~\cite{ishii2018nvswitch,graham2020sharpv2} & Multi-GPU Scale-Up & FP16/BF16/FP32/INT & Tree Buffering & No (Fixed Tree) & Proprietary & No \\
+SwitchML~\cite{sapio2021switchml} / ATP~\cite{lao2021atp} & Datacenter Ethernet & INT32 (Quantized) & Hash Slots & Yes (INT only) & P4 / Host & P4 Only \\
+FlooNoC + Coll.~\cite{fischer2025floonoc,colagrande2025collective} & On-Die ML Accelerator & FP32 / Cluster DCA & In-Order / Local & No & Static AXI & Open RTL (On-Die) \\
+\textbf{CollSwitch-RV (Ours)} & \textbf{Multi-GPU Chiplet} & \textbf{BF16, INT32, 2$\times$INT16, MAX} & \textbf{8-Slot ST-OAT} & \textbf{Yes (DA-WFA)} & \textbf{Embedded RV32I} & \textbf{Open RTL + ASAP7 PnR} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ============================================================================
+\section{CollSwitch-RV Architecture}
+\label{sec:arch}
+% ============================================================================
+\subsection{Hierarchical Multi-Chiplet Fabric and Micro-Flit Protocol}
+\label{sec:fabric}
+Fig.~\ref{fig:fabric} illustrates a 16-GPU multi-chiplet scale-up package organized as a 2-tier hierarchical fabric of 5-port CollSwitch-RV tiles (4 leaf switches connecting 4 GPUs each, cascaded via Port~4 over UCIe D2D trunks to a spine switch; an 8-GPU package uses 2 leaf switches and 1 spine). Each tile supports credit-based wormhole-free switching~\cite{dally2004interconnection} using a \textbf{64-bit self-describing micro-flit} format detailed in Table~\ref{tab:flit}. Carrying the 32-bit header alongside a 32-bit payload (\texttt{2$\times$BF16}, \texttt{2$\times$INT16}, or \texttt{1$\times$INT32}) enables any arriving collective flit to be folded independently into ST-OAT in a single clock cycle without locking an input VC for multi-flit wormhole tails. Wider scale-up links (e.g., 256-bit or 512-bit UCIe/NVLink ports) scale naturally via parallel bit-sliced datapath lanes sharing a common control header.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig1_system_chiplet_fabric.pdf}
+\caption{Hierarchical 16-GPU multi-chiplet scale-up package using 5-port CollSwitch-RV leaf and spine chiplets, illustrating heterogeneous UCIe D2D links, multi-tenant collective partitioning, and the decoupled RV32I management plane.}
+\label{fig:fabric}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{64-Bit Self-Describing Micro-Flit Bitfield Specification}
+\label{tab:flit}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}clcl@{}}
+\toprule
+\textbf{Bits} & \textbf{Field} & \textbf{W} & \textbf{Functional Encoding} \\
+\midrule
+$[63{:}62]$ & \texttt{pkt\_type} & 2 & \texttt{00}: P2P, \texttt{01}: Reduce, \texttt{10}: Mcast, \texttt{11}: Mgmt \\
+$[61]$      & \texttt{vc\_id}    & 1 & \texttt{0}: VC0 (Unicast P2P), \texttt{1}: VC1 (Collective) \\
+$[60{:}58]$ & \texttt{dst\_port} & 3 & Unicast egress port ($0..4$) / cascade root \\
+$[57{:}55]$ & \texttt{src\_port} & 3 & Originating switch port ID ($0..4$) \\
+$[54{:}52]$ & \texttt{coll\_grp} & 3 & Multi-tenant Collective Group ID ($0..7$) \\
+$[51{:}50]$ & \texttt{red\_op}   & 2 & \texttt{00}: BF16, \texttt{01}: INT32, \texttt{10}: 2$\times$I16, \texttt{11}: MAX \\
+$[49{:}44]$ & \texttt{tag\_id}   & 6 & Tensor-chunk transaction tag ($0..63$) \\
+$[43{:}39]$ & \texttt{mcast\_mask}& 5 & Output bitmask (overridden by active CGT) \\
+$[38{:}32]$ & \texttt{parity\_seq}& 7 & Header parity bit + 6-bit sequence tag \\
+$[31{:}0]$  & \texttt{payload}   & 32& \texttt{\{bf16\_hi, bf16\_lo\}} / \texttt{int32} / \texttt{2$\times$int16} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Dual-VC Isolation and Skew-Tolerant ST-OAT}
+\label{sec:stoat}
+Fig.~\ref{fig:microarch} presents the detailed microarchitecture of a single CollSwitch-RV tile. Each of the five input ports (\texttt{input\_port\_vc}) houses two independent 4-flit synchronous FIFOs: \texttt{VC0} exclusively buffers unicast P2P flits and connects directly to a non-blocking $6\times 5$ credit-based crossbar (\texttt{switch\_crossbar}), while \texttt{VC1} buffers collective reduction (\texttt{pkt\_type=01}) and multicast (\texttt{10}) traffic.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{../figures/fig2_collswitch_microarch.pdf}
+\caption{CollSwitch-RV switch tile microarchitecture showing strict VC0 unicast bypass isolation, the 8-slot associative ST-OAT table, the shared 2-lane 48-bit DA-WFA MP-RE with single-shot final RNE normalization, the $6\times 5$ credit crossbar with lossless multicast fork, and the split-plane embedded RV32I FMC.}
+\label{fig:microarch}
+\end{figure*}
+
+Conventional blocking reduction routers hold partial collective flits at the head of VC1 until every participating port arrives. Under chiplet D2D skew $\Delta_{\text{skew}}$, fast ports exhaust their VC credits and stall subsequent streams. Instead, CollSwitch-RV routes VC1 collective requests through a round-robin arbiter into an \textbf{8-slot Associative ST-OAT} (\texttt{st\_oat}). Each slot $s \in \{0,\dots,7\}$ stores a tag key $(\texttt{coll\_grp}, \texttt{tag\_id})$, operation mode \texttt{red\_op}, 5-bit arrival bitvector \texttt{arrived\_mask}, and two 48-bit DA-WFA accumulators with dynamic exponent anchors. On every cycle:
+\begin{enumerate}
+    \item \textbf{Associative Hit:} The incoming payload folds into slot $s$ via the shared MP-RE ALU, sets $\texttt{arrived\_mask}[s] \leftarrow \texttt{arrived\_mask}[s] \lor (1 \ll p_{\text{src}})$, and \emph{immediately pops VC1 and returns a link credit in 1 cycle}.
+    \item \textbf{Associative Miss:} If a free slot exists, ST-OAT allocates it, initializes the DA-WFA anchor directly from the operand, and releases VC1 in 1 cycle.
+    \item \textbf{Completion \& Lossless Multicast Fork:} Whenever $(\texttt{arrived\_mask}[s] \land \texttt{expected\_mask}) == \texttt{expected\_mask}$, slot $s$ transitions to \texttt{ready\_emit}, invokes the single-shot normalizer in the next cycle, pushes the completed flit into a 4-deep Collective Output Queue, and frees slot $s$. Inside the $6\times 5$ crossbar, multicast flits fork simultaneously to all credit-available ports in \texttt{bcast\_mask}, tracking any backpressured ports in a \texttt{pending\_mask} register to guarantee deadlock-free, lossless broadcast.
+\end{enumerate}
+
+By Little's Law, sustaining full line-rate collective throughput (1.0\,tag/cycle per slice) across asynchronous D2D links with mean straggler hold time $\mathbb{E}[T_{\text{skew}}]$ and finalization latency $T_{\text{emit}}=2$ cycles requires slot capacity:
+\begin{equation}
+\label{eq:littles_law}
+S \;\ge\; \left\lceil \lambda \cdot \left(\mathbb{E}[T_{\text{skew}}] + T_{\text{emit}}\right) \right\rceil.
+\end{equation}
+For realistic UCIe chiplet jitter ($\Delta_{\text{skew}} \le 8$--$12$ cycles), Eq.~\eqref{eq:littles_law} predicts a throughput saturation knee at $S = 8$, which we empirically validate in Section~\ref{sec:eval_hol}.
+
+\subsection{Deterministic Shared MP-RE with DA-WFA}
+\label{sec:dawfa}
+Because ST-OAT folds operands in arbitrary arrival order across skewed D2D links, standard BF16 or FP32 intermediate rounding introduces order-dependent divergence. To guarantee bitwise reproducibility without the 279-bit storage cost of full Kulisch superaccumulators, our shared 2-lane \texttt{mpre\_alu} implements a \textbf{48-bit Dynamic-Anchor Wide Fixed-Point Accumulator (DA-WFA)} per BF16 lane.
+
+A non-zero BF16 operand $x = (-1)^s \cdot (1.f) \cdot 2^{E - 127}$ has an 8-bit significand $M = \{1, f_6\dots f_0\} \in [128, 255]$. We unpack $x$ into a 48-bit two's-complement fixed-point integer anchored at exponent $E_a = E$:
+\begin{equation}
+\label{eq:dawfa_map}
+A_x = (-1)^s \cdot \left(M \cdot 2^{32}\right) \in \mathbb{Z}_{[-2^{47}, 2^{47}-1]}, \quad x = A_x \cdot 2^{E_a - 127 - 39}.
+\end{equation}
+This Q8.39 fixed-point layout reserves \textbf{8 signed guard bits} ($[47{:}40]$, supporting up to $2^7 = 128$ summed participants without overflow) above the implicit leading-1 at bit~39, and \textbf{32 fractional alignment bits} ($[31{:}0]$) below the 7-bit mantissa ($[38{:}32]$). Given current slot state $(E_a, A_a)$ and incoming operand $(E_b, A_b)$, the intermediate fold update computes:
+\begin{equation}
+\label{eq:dawfa_update}
+E' = \max(E_a, E_b), \quad
+A' = \begin{cases}
+A_a + \left(A_b \gg_{\text{arith}} \min(E_a - E_b, 40)\right), & E_a \ge E_b, \\
+\left(A_a \gg_{\text{arith}} \min(E_b - E_a, 40)\right) + A_b, & E_b > E_a.
+\end{cases}
+\end{equation}
+Critically, \emph{no leading-zero counter, normalization shifter, or rounding logic executes during the $N-1$ intermediate arrivals}. Only once all expected ports arrive does \texttt{dawfa\_to\_bf16} perform a single-shot 48-bit LZC, left-shift normalization, and exact IEEE-754 RNE rounding using guard ($g = \text{norm}[39]$), round ($r = \text{norm}[38]$), and sticky ($st = \bigvee \text{norm}[37{:}0]$) bits.
+
+\begin{theorem}[Bit-Exact Order Invariance of DA-WFA]
+\label{thm:order_inv}
+Let $\mathcal{X} = \{x_1, \dots, x_k\}$ be any multiset of $k \le 128$ finite normal BF16 operands with exponent spread $\Delta E = \max_i E_i - \min_i E_i \le 32$. Then the final DA-WFA accumulator state $(E^*, A^*)$ and emitted BF16 value after folding $\mathcal{X}$ via Eq.~\eqref{eq:dawfa_update} are strictly identical across all $k!$ arrival permutations and equal to the exact single-rounded $\mathrm{RNE}_{\text{BF16}}\!\left(\sum_{i=1}^k x_i\right)$.
+\end{theorem}
+
+\begin{proof}
+Let $E^* = \max_i E_i$. Because every operand $x_i$ has its least-significant nonzero significand bit initially at bit position $32$ and satisfies $0 \le E^* - E_i \le 32$, right-shifting $A_{x_i}$ to anchor $E^*$ places its least-significant bit at position $32 - (E^* - E_i) \ge 0$; thus zero nonzero bits are truncated during any alignment shift. Furthermore, $|A^*| \le \sum_{i=1}^k 255 \cdot 2^{32} < 128 \cdot 2^{40} = 2^{47}$, precluding two's-complement overflow. Since exact integer addition in $\mathbb{Z}$ is both associative and commutative, $A^* = \sum_{i=1}^k A_{x_i} \cdot 2^{-(E^* - E_i)}$ is invariant under all $k!$ permutations, and the single final IEEE-754 RNE conversion yields exact $\mathrm{RNE}_{\text{BF16}}(\sum_{i=1}^k x_i)$.
+\end{proof}
+
+Notice that $\Delta E \le 32$ spans a dynamic range of $2^{32} \approx 4.29 \times 10^9$ (9.6 orders of magnitude), covering realistic LLM gradient and activation tensors with ample margin. Moreover, the same 48-bit integer datapath natively executes \texttt{INT32} sum, \texttt{2$\times$INT16} SIMD sum, and signed \texttt{INT32\_MAX} via simple input/output muxing, and sharing a single pipelined MP-RE across all five switch ports eliminates redundant per-port FP32 ALUs.
+
+\subsection{Split Control Plane: Embedded RV32I FMC}
+\label{sec:rv32i}
+To decouple fabric orchestration from the cycle-critical switching datapath, CollSwitch-RV embeds a compact, synthesizable 4-stage multi-cycle \textbf{RV32I Fabric Management Core} (\texttt{rv32i\_fmc}) implementing the base unprivileged RISC-V ISA~\cite{waterman2019riscv} with a 64$\times$32-bit loadable instruction memory, 32$\times$32-bit data scratchpad, and 32-bit MMIO master bus mapped to \texttt{0x4000\_0000} (Table~\ref{tab:mmio}). Firmware running on \texttt{rv32i\_fmc} reads real-time switch telemetry (unicast flit count, completed collectives, ST-OAT stalls, peak occupancy), dynamically allocates multi-tenant Collective Group Tables (e.g., splitting a 4-GPU leaf into two concurrent $\text{TP}=2$ groups), and writes \texttt{fault\_mask} upon detecting a degraded UCIe D2D link. Because \texttt{cgt\_regs} automatically masks \texttt{expected\_mask} and \texttt{bcast\_mask} with $\neg\texttt{fault\_mask}$, healthy GPU participants continue collective reductions seamlessly without deadlock.
+
+\begin{table}[t]
+\centering
+\caption{RV32I Fabric Management Core MMIO Register Map (\texttt{0x4000\_0000})}
+\label{tab:mmio}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Offset} & \textbf{Register} & \textbf{Access} & \textbf{Fields / Function} \\
+\midrule
+\texttt{0x00--0x1C} & \texttt{CGT[0..7]} & R/W & \texttt{[4:0]} exp, \texttt{[9:5]} bcast, \texttt{[11:10]} type, \texttt{[12]} en \\
+\texttt{0x20} & \texttt{FAULT\_MASK} & R/W & \texttt{[4:0]} Per-port D2D link-fault isolation mask \\
+\texttt{0x24} & \texttt{CTRL\_REG}   & R/W & Global switch enable \& arbitration control \\
+\texttt{0x40} & \texttt{STAT\_UNI}   & RO  & Total VC0 unicast P2P flits forwarded \\
+\texttt{0x44} & \texttt{STAT\_COLL}  & RO  & Total completed collective reductions \\
+\texttt{0x48} & \texttt{STAT\_STALL} & RO  & ST-OAT table-full stall cycle counter \\
+\texttt{0x4C} & \texttt{STAT\_PEAK}  & RO  & High-water mark of ST-OAT slot occupancy \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Verification and Experimental Methodology}
+\label{sec:method}
+% ============================================================================
+All simulation, verification, synthesis, physical design, plotting, and document compilation workflows execute exclusively via open-source software inside reproducible Docker containers:
+\begin{itemize}
+    \item \textbf{RTL \& Numerical Verification (\texttt{collswitch-sim}):} Verilator~5.032 enforces strict zero-latch lint cleanliness across all three top-level RTL designs. Our self-checking Icarus Verilog testbench (\texttt{tb\_collswitch\_rv.v}) validates six scenarios: (1) 5-port concurrent VC0 unicast switching; (2) \texttt{INT32}, \texttt{2$\times$INT16}, and \texttt{INT32\_MAX} 4-GPU \texttt{AllReduce}; (3) exhaustive 24/24 ($4!$) skewed arrival permutations on an $8192\times$ catastrophic-cancellation BF16 vector ($+1024 + 0.125 - 1024 + 0.25 = 0.375$); (4) 24 streaming VC0 unicast flits under a 16-cycle D2D straggler stall; (5) multi-tenant concurrent $\text{TP}=2 + \text{TP}=2$ interleaved groups; and (6) live execution of an assembled 9-instruction RV32I firmware program that configures \texttt{CGT[6]}, polls \texttt{STAT\_COLL}, and isolates faulty Port~3. All six suites pass with zero errors, with RV32I reconfiguration completing in exactly \textbf{37 clock cycles}.
+    \item \textbf{Monte Carlo Numerical Analysis:} A bit-exact Python golden model mirrors \texttt{mpre\_dawfa.v} across 2{,}000 random trials $\times$ 12 permutations for $N \in \{4, 8, 16\}$ GPUs under three LLM regimes: \emph{Normal Gradients} ($\mathcal{N}(0,1)$), \emph{Heavy-Tail Outliers} (two $\pm[50,500]$ outliers plus $\mathcal{N}(0,0.25)$), and \emph{Cancellation Stress} ($\pm 1024$ plus $\mathcal{N}(0,0.1)$).
+    \item \textbf{Lossless Multi-Chiplet Fabric Simulator:} A cycle-accurate discrete-event simulator evaluates 8-GPU (2-leaf + 1-spine) and 16-GPU (4-leaf + 1-spine) fabrics with UCIe D2D latency $L_{\text{D2D}} = 6$ cycles, skew $\Delta_{\text{skew}} \in [0,16]$ cycles, and lossless credit flow control (zero drops), comparing \texttt{Baseline-VC} (Ring), \texttt{InOrder-Coll} (fairly provisioned blocking in-order tree achieving exact $1.00\times$ parity at $\Delta_{\text{skew}}=0$), and \texttt{CollSwitch-RV}.
+    \item \textbf{Physical VLSI Implementation (\texttt{openroad/orfs}):} All three RTL designs---\texttt{Baseline-VC}, \texttt{CollSwitch-RV}, and an ablation baseline \texttt{PerPort-FP32} (featuring four dedicated unshared 2-lane IEEE-754 FP32 reduction units plus a cross-port FP32 tree)---are implemented through full Yosys gate-level synthesis, floorplanning, power-grid generation, global/detailed placement, clock tree synthesis (CTS), TritonRoute global/detailed routing, RCX parasitic extraction, logical equivalence checking (LEC), and OpenSTA post-route timing/power signoff using the predictive \textbf{ASAP7 7\,nm FinFET PDK}~\cite{clark2016asap7,ajayi2019openroad} at a 1.0\,GHz (1000\,ps) target clock constraint.
+\end{itemize}
+
+% ============================================================================
+\section{Evaluation Results}
+\label{sec:eval}
+% ============================================================================
+\subsection{Numerical Determinism and Accuracy}
+\label{sec:eval_num}
+Table~\ref{tab:numerical} and Fig.~\ref{fig:numerical} compare permutation non-determinism and relative error against exact FP64 summation. Under \emph{Normal Gradients} ($N=16$), naive sequential BF16 diverges across arrival permutations in \textbf{99.85\%} of reductions with $2.29\times 10^{-2}$ mean relative error. Under \emph{Cancellation Stress}, sequential BF16 exhibits \textbf{100.00\%} non-determinism and catastrophic $2.12\times$ mean error, while even sequential \textbf{IEEE-754 FP32} exhibits \textbf{9.75\%} permutation divergence due to intermediate mantissa truncation! By contrast, CollSwitch-RV's 48-bit DA-WFA achieves \textbf{0.00\% non-determinism across every regime and group size} and matches the theoretical BF16 single-rounding floor ($1.07\times 10^{-3}$--$1.42\times 10^{-3}$, up to \textbf{16.7$\times$--1560$\times$ lower error} than sequential BF16).
+
+\begin{table}[t]
+\centering
+\caption{Monte Carlo Order-Invariance \& Accuracy Across LLM Collective Regimes (2{,}000 Trials $\times$ 12 Permutations)}
+\label{tab:numerical}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}lcrrrrr@{}}
+\toprule
+\multirow{2}{*}{\textbf{Regime}} & \multirow{2}{*}{$N$} & \multicolumn{3}{c}{\textbf{Non-Det.\ Rate (\%)}} & \multicolumn{2}{c}{\textbf{Mean Rel.\ Err.}} \\
+\cmidrule(lr){3-5} \cmidrule(lr){6-7}
+ & & BF16 & FP32 & \textbf{DA-WFA} & BF16 & \textbf{DA-WFA} \\
+\midrule
+\multirow{3}{*}{Normal Grad.} & 4  & 74.85 & 0.00 & \textbf{0.00} & $6.39\text{e-}3$ & $\mathbf{1.23\text{e-}3}$ \\
+                              & 8  & 97.90 & 0.00 & \textbf{0.00} & $1.20\text{e-}2$ & $\mathbf{1.35\text{e-}3}$ \\
+                              & 16 & 99.85 & 0.00 & \textbf{0.00} & $2.29\text{e-}2$ & $\mathbf{1.38\text{e-}3}$ \\
+\midrule
+\multirow{3}{*}{Heavy-Tail}   & 4  & 26.70 & 0.00 & \textbf{0.00} & $5.30\text{e-}3$ & $\mathbf{1.38\text{e-}3}$ \\
+                              & 8  & 48.40 & 0.00 & \textbf{0.00} & $5.62\text{e-}3$ & $\mathbf{1.42\text{e-}3}$ \\
+                              & 16 & 66.15 & 0.00 & \textbf{0.00} & $1.05\text{e-}2$ & $\mathbf{1.42\text{e-}3}$ \\
+\midrule
+\multirow{3}{*}{Cancel Stress}& 4  & 100.0 & 2.95 & \textbf{0.00} & $9.92\text{e-}1$ & $\mathbf{1.07\text{e-}3}$ \\
+                              & 8  & 100.0 & 7.35 & \textbf{0.00} & $1.07\text{e+}0$ & $\mathbf{1.33\text{e-}3}$ \\
+                              & 16 & 100.0 & 9.75 & \textbf{0.00} & $2.12\text{e+}0$ & $\mathbf{1.36\text{e-}3}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig3_numerical_determinism.pdf}
+\caption{Numerical evaluation of DA-WFA vs.\ sequential BF16 and FP32: (a) permutation-induced divergence rate at $N=16$; (b) relative error CDF under heavy-tail outliers ($N=8$).}
+\label{fig:numerical}
+\end{figure}
+
+\subsection{Multi-Chiplet AllReduce Scaling and D2D Skew Tolerance}
+\label{sec:eval_allreduce}
+Fig.~\ref{fig:allreduce}(a) plots hierarchical \texttt{AllReduce} completion-time speedup from 4\,KB to 4\,MB under realistic 8-cycle chiplet D2D skew. For 16 GPUs, CollSwitch-RV delivers \textbf{1.87$\times$--2.02$\times$} speedup over Ring \texttt{AllReduce} (\texttt{Baseline-VC})—matching the theoretical $2(N-1)/N = 1.875\times$ bisection-bandwidth limit at large payloads and surpassing $2.0\times$ at 4\,KB due to eliminating $2(N-1)=30$ sequential ring hops. For 8 GPUs, CollSwitch-RV achieves \textbf{1.75$\times$--1.79$\times$} speedup over Ring. Simultaneously, CollSwitch-RV outperforms \texttt{InOrder-Coll} by \textbf{1.39$\times$--1.40$\times$} across all message sizes.
+
+Fig.~\ref{fig:allreduce}(b) isolates D2D skew sensitivity across $\Delta_{\text{skew}} \in [0,16]$ cycles for 16-GPU 64\,KB \texttt{AllReduce}. At $\Delta_{\text{skew}} \le 4$ cycles, both \texttt{InOrder-Coll} and \texttt{CollSwitch-RV} absorb small jitter inside the 4-deep input VC and match identically ($1.00\times$ parity, $16.4\text{k}$ cycles vs.\ $30.9\text{k}$ for Ring). Once skew exceeds the 4-flit VC depth ($\Delta_{\text{skew}} \ge 6$), \texttt{InOrder-Coll} degrades sharply up to $27.1\text{k}$ cycles, whereas \texttt{CollSwitch-RV} maintains flat line-rate throughput through $\Delta_{\text{skew}} = 12$ cycles (\textbf{1.58$\times$} faster than \texttt{InOrder-Coll} and \textbf{1.87$\times$} faster than Ring) before gracefully bending at $\Delta_{\text{skew}} = 16$ cycles when skew exceeds $S + \text{VC\_DEPTH}$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig4_allreduce_and_skew.pdf}
+\caption{Multi-chiplet \texttt{AllReduce} performance: (a) speedup over Ring (\texttt{Baseline-VC}) and blocking \texttt{InOrder-Coll} across 4\,KB--4\,MB payloads; (b) sensitivity to chiplet D2D arrival skew ($0$--$16$ cycles) on a 16-GPU fabric.}
+\label{fig:allreduce}
+\end{figure}
+
+\subsection{Mixed Traffic HoL Isolation and ST-OAT Slot DSE}
+\label{sec:eval_hol}
+Fig.~\ref{fig:hol_dse}(a) evaluates lossless mixed traffic where unicast P2P flits compete with concurrent skewed collectives ($\Delta_{\text{skew}}=12$). Under \texttt{SharedVC-InOrder}, straggler collectives head-of-line block unicast packets, saturating the switch at offered load $0.32$ (P99 latency jumps to 2{,}250 cycles at load $0.45$). Adding a second VC (\texttt{DualVC-InOrder}) shifts saturation to $0.48$, but serialized collective broadcasts and in-order stalls still cause P99 latency to spike to 102 cycles at load $0.45$ and 1{,}797 cycles at load $0.55$. By combining VC0/VC1 isolation with 1-cycle ST-OAT VC release and single-cycle multicast forking, \textbf{CollSwitch-RV sustains P99 latency at just 6.0 cycles at load $0.45$ (17$\times$ lower than \texttt{DualVC-InOrder}, 375$\times$ lower than \texttt{SharedVC-InOrder}) and 9.0 cycles at load $0.55$}, raising usable saturation throughput by \textbf{2.1$\times$}.
+
+Fig.~\ref{fig:hol_dse}(b) sweeps ST-OAT associative slot depth $S \in \{1, 2, 4, 8, 16, 32\}$ across skew levels $4$--$16$ cycles. Consistent with Little's Law (Eq.~\eqref{eq:littles_law}), $S=1$ achieves only 15.4\% of ideal throughput at $\Delta_{\text{skew}}=8$, rising to 58.9\% at $S=4$ and reaching \textbf{97.7\% at $S=8$} (and 100.0\% at $\Delta_{\text{skew}}=4$), while doubling to $S=16$ yields only +2.3\% gain at $2\times$ ST-OAT flip-flop cost. Thus, $S=8$ represents the optimal silicon Pareto knee.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig5_mixed_hol_and_oat_dse.pdf}
+\caption{(a) Lossless mixed P2P + skewed collective tail latency demonstrating HoL elimination; (b) ST-OAT slot capacity DSE validating the $S=8$ Pareto knee.}
+\label{fig:hol_dse}
+\end{figure}
+
+\subsection{ASAP7 7\,nm Post-Route VLSI Physical Implementation}
+\label{sec:eval_vlsi}
+Table~\ref{tab:vlsi_ppa} reports complete post-route silicon metrics after Yosys gate-level synthesis, OpenROAD floorplanning, placement, CTS, TritonRoute detailed routing (M2--M7), RCX parasitic extraction, and OpenSTA signoff in ASAP7 7\,nm FinFET. All three designs pass final logical equivalence checking (\texttt{6\_final\_lec}) with zero hold violations.
+
+\begin{table}[t]
+\centering
+\caption{Post-Route ASAP7 7\,nm FinFET Silicon PPA Comparison (OpenROAD RTL-to-GDSII)}
+\label{tab:vlsi_ppa}
+\renewcommand{\arraystretch}{1.10}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Post-Route Metric} & \textbf{Baseline-VC} & \textbf{CollSwitch-RV} & \textbf{PerPort-FP32} \\
+\midrule
+Standard Cells      & \baseCells       & \textbf{\csCells}    & \fpCells \\
+Std-Cell Area ($\mu\text{m}^2$) & \baseStdArea & \textbf{\csStdArea} & \fpStdArea \\
+Die Area ($\mu\text{m}^2$) & \baseDieArea & \textbf{\csDieArea}  & \fpDieArea \\
+Die Dimensions ($\mu\text{m}$) & $\baseDieDim$ & $\mathbf{\csDieDim}$ & $\fpDieDim$ \\
+Core Utilization (\%) & \baseUtil      & \textbf{\csUtil}     & \fpUtil \\
+Post-Route $F_{\max}$ (GHz) & \baseFmax & \textbf{\csFmax}    & \fpFmax \\
+Total Power (mW)    & \basePower       & \textbf{\csPower}    & \fpPower \\
+Routed Wirelength (mm) & \baseWL       & \textbf{\csWL}       & \fpWL \\
+Bit-Exact BF16 OoO  & N/A              & \textbf{Yes (0.0\%)} & No (9.8\%) \\
+Embedded RISC-V Ctrl& No               & \textbf{Yes (RV32I)} & No \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:vlsi_ppa}(a) contrasts the physical PPA trade-offs across all three routed chips, while Fig.~\ref{fig:vlsi_ppa}(b) breaks down CollSwitch-RV's post-route standard-cell area by submodule. Key physical design observations include:
+\begin{enumerate}
+    \item \textbf{Timing Closure Advantage of Single-Shot DA-WFA:} By eliminating the intermediate LZC, normalization shifter, and RNE rounding loop from the accumulation cycle and sharing a single pipelined MP-RE across all ports, CollSwitch-RV achieves \textbf{\csFmax\,GHz} post-route $F_{\max}$---\textbf{\csFmaxRatioVsFP$\times$ higher clock frequency} than \texttt{PerPort-FP32} (\fpFmax\,GHz), whose cascaded unshared FP32 adder tree dominates the critical path.
+    \item \textbf{Compact Split-Plane Control Overhead:} The entire embedded RV32I Fabric Management Core (\texttt{RV32I\_FMC}) plus Collective Group Table (\texttt{CGT\_Regs}) accounts for only a modest fraction of total tile area, delivering autonomous 37-cycle ($\sim$65\,ns) multi-tenant reconfigurability and D2D fault bypass at minimal silicon cost.
+    \item \textbf{Energy Efficiency:} At \csFmax\,GHz with 5 bidirectional 64-bit ports (32-bit reduced payload per cycle), CollSwitch-RV dissipates \csPower\,mW total post-route power, corresponding to an effective switching energy of \textbf{\csEnergyPerByte\,pJ/B} per switch hop.
+\end{enumerate}
+
+Fig.~\ref{fig:layouts} presents actual high-resolution physical layout die shots rendered directly from OpenROAD's final post-route databases (\texttt{6\_final.odb}), illustrating complete M2--M7 signal routing, dense standard-cell placement, and balanced H-tree clock distribution across our routed CollSwitch-RV and PerPort-FP32 tiles.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/fig6_vlsi_ppa_comparison.pdf}
+\caption{ASAP7 7\,nm post-route VLSI evaluation: (a) area, total power, and routed wirelength ablation across \texttt{Baseline-VC}, \texttt{CollSwitch-RV}, and \texttt{PerPort-FP32}; (b) submodule standard-cell area breakdown of \texttt{CollSwitch-RV}.}
+\label{fig:vlsi_ppa}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{../figures/fig7_physical_layouts.png}
+\caption{Actual ASAP7 7\,nm OpenROAD post-route physical layouts rendered from \texttt{6\_final.odb}: (a) \texttt{CollSwitch-RV} full M2--M7 detailed routing; (b) \texttt{CollSwitch-RV} standard-cell placement and CTS clock tree; (c) \texttt{PerPort-FP32} ablation baseline detailed routing.}
+\label{fig:layouts}
+\end{figure*}
+
+% ============================================================================
+\section{Discussion and Future Work}
+\label{sec:discussion}
+% ============================================================================
+\textbf{Scaling to Wide Multi-Tbps Links:} Our implemented tile processes 64-bit micro-flits (32-bit data = $2\times$BF16) to maintain fast open-source PnR turnaround and clean timing observability. Production scale-up switches operating at 256-bit or 512-bit UCIe/NVLink data widths can instantiate 8--16 parallel DA-WFA MP-RE datapath slices while amortizing the \emph{single} ST-OAT tag CAM, CGT lookup table, and RV32I management core across all slices—further reducing control-plane area overhead below 2\%.
+
+\textbf{Register File vs.\ SRAM Macro Substitution:} Because open-source ASAP7 lacks compiled dual-port SRAM macros by default, ST-OAT accumulators and RV32I IMEM/DMEM were synthesized into standard-cell flip-flops. Replacing the 8-slot ST-OAT data array and RV32I memories with compiled 7\,nm SRAM macros in a commercial foundry flow would further reduce sequential area and clock-tree power by an estimated 35\%--45\%, while adding a pipeline register between ST-OAT associative lookup and MP-RE addition can push $F_{\max}$ beyond 1.2\,GHz.
+
+\textbf{Extreme Dynamic Range ($\Delta E > 32$):} While $\Delta E \le 32$ ($4.29\times 10^9$ span) guarantees bit-exactness across realistic LLM gradients and activations, rare extreme outliers exceeding 9.6 orders of magnitude can be flagged by a 1-bit sticky overflow trap to the RV32I FMC for software-assisted block-exponent rescaling.
+
+% ============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+% ============================================================================
+This paper presented \textbf{CollSwitch-RV}, a purely digital, RISC-V-managed in-network collective switch microarchitecture engineered for multi-GPU chiplet scale-up fabrics. By co-designing dual-VC credit isolation with an 8-slot associative ST-OAT table, a shared 48-bit DA-WFA mixed-precision reduction engine with single-shot final IEEE-754 RNE normalization, and an embedded RV32I fabric management core, CollSwitch-RV simultaneously eliminates chiplet D2D skew stalls, unicast HoL blocking, and floating-point permutation non-determinism. Verified through RTL simulation, Monte Carlo numerical proofs, lossless multi-chiplet fabric modeling, and full containerized OpenROAD ASAP7 7\,nm synthesis, placement, CTS, and detailed routing, CollSwitch-RV achieves 0.00\% BF16 permutation divergence, up to 2.02$\times$ faster 16-GPU \texttt{AllReduce} than Ring collectives, 1.58$\times$ speedup over blocking in-order switches under 12-cycle D2D skew, 17$\times$ lower mixed-traffic P99 tail latency, and \csFmaxRatioVsFP$\times$ higher post-route clock frequency than unshared per-port FP32 reduction switches.
+
+\bibliographystyle{IEEEtran}
+\bibliography{../references}
+
+\end{document}
